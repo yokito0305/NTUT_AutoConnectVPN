@@ -16,15 +16,44 @@ Describe 'Invoke-StopVpnLogic' {
         $logContent | Should Match 'PID file not found'
     }
 
-    It 'stops the monitored process when PID file exists' {
+    BeforeEach {
+        $events = [Collections.Generic.List[string]]::new()
+        $wrongService = $false
+        Mock Wait-VpnRouteCleanup { $events.Add('cleanup') }
+        Mock Get-Process {
+            $proc = [pscustomobject]@{
+                ProcessName = if ($Id -eq 1234) { 'powershell' } else { 'openconnect' }
+                HasExited = $false
+                StartTime = [datetime]::Today.AddSeconds([int]$Id[0])
+            }
+            $proc | Add-Member ScriptMethod Kill { $events.Add($this.ProcessName); $this.HasExited = $true }
+            $proc | Add-Member ScriptMethod WaitForExit { return $this.HasExited }
+            $proc
+        }
+        Mock Get-CimInstance {
+            if ($Filter -like 'ParentProcessId=*') { return [pscustomobject]@{ ProcessId = 2345 } }
+            $command = if ($wrongService) { 'foreign.ps1' } else { Join-Path $ScriptRoot 'AutoVPN_Service.ps1' }
+            [pscustomobject]@{ CommandLine = $command }
+        }
+    }
+
+    It 'stops the monitored pair then waits for cleanup' {
         $pidPath = Join-Path $TestDrive 'vpn_service.pid'
         $logPath = Join-Path $TestDrive 'vpn_history.log'
         Set-Content -Path $pidPath -Value 1234
-        Mock -CommandName Stop-Process {}
-        Mock -CommandName Get-Process -MockWith { @() }
 
         Invoke-StopVpnLogic -PidPath $pidPath -LogPath $logPath
 
-        Assert-MockCalled -CommandName Stop-Process -Times 1 -ParameterFilter { $Id -eq 1234 -and $Force -eq $true }
+        ($events -join ',') | Should Be 'powershell,openconnect,cleanup'
+        Test-Path $pidPath | Should Be $false
+    }
+
+    It 'does not stop a foreign service or its tunnel when a PID is stale' {
+        $wrongService = $true
+        $pidPath = Join-Path $TestDrive 'foreign.pid'
+        Set-Content -LiteralPath $pidPath -Value 1234
+        { Invoke-StopVpnLogic -PidPath $pidPath -LogPath (Join-Path $TestDrive 'stop.log') } | Should Throw
+        $events.Count | Should Be 0
+        Test-Path $pidPath | Should Be $true
     }
 }

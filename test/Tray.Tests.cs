@@ -2,6 +2,8 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -67,6 +69,65 @@ namespace AutoVPN
             }
         }
 
+        private static void RouteTests()
+        {
+            const string network = "140.124.0.0/16";
+            const string local = "192.0.2.9";
+            var samples = CampusRoutes.Samples(network).ToArray();
+            Check(samples.Length == 2 && samples[0].Value == "140.124.0.1" &&
+                samples[1].Value == "140.124.128.1", "both campus halves");
+            Check(CampusRoutes.Samples("10.0.0.0/10").Last().Key == "10.32.0.0/11", "non-octet prefix");
+            Check(CampusRoutes.Samples("192.0.2.0/30").Last().Value == "192.0.2.2", "small subnet");
+            Check(!CampusRoutes.Samples("0.0.0.0/0").Any() && !CampusRoutes.Samples("192.0.2.9/32").Any(),
+                "ignore default and host routes");
+            var session = new Session { RouteIndex = 21, Networks = new[] { network } };
+            var parents = new[] { new CampusRoutes.Path { Index = 21, Source = local, Prefix = network } };
+            var first = new CampusRoutes.Path { Index = 21, Source = local, Prefix = network, NextHop = local };
+            var second = new CampusRoutes.Path { Index = 21, Source = local, Prefix = network, NextHop = local };
+            Func<string, CampusRoutes.Path> find = sample => sample == samples[0].Value ? first : second;
+            Func<RouteState> assess = () => CampusRoutes.Assess(session, parents, find);
+            session.Routing = assess();
+            Check(session.Route == "正常", "both paths use the assigned address");
+            second.NextHop = "192.0.2.8";
+            session.Routing = assess();
+            Check(session.Route == "待確認" && !session.RouteError, "old next hop on the right interface");
+            second.NextHop = local;
+            first.Source = "192.0.2.8";
+            Check(assess() == RouteState.Pending, "old source address");
+            first.Source = local;
+            first.Index = 22;
+            Check(assess() == RouteState.Pending, "different adapter");
+            first.Prefix = "0.0.0.0/0";
+            Check(assess() == RouteState.Error, "fallback to ordinary gateway");
+            first.Prefix = network;
+            first.Index = 21;
+            Check(CampusRoutes.Assess(session, parents, sample => null) == RouteState.Pending, "no selection");
+            session.RouteIndex = 22;
+            Check(assess() == RouteState.Pending, "wrong parent interface");
+            session.RouteIndex = 21;
+            session.Networks = new[] { network, "10.0.0.0/8" };
+            Check(assess() == RouteState.Pending, "missing second parent");
+            session.Networks = new[] { network };
+            session.Repairs = new[] { samples[0].Key };
+            Check(assess() == RouteState.Error, "lost repair");
+            first.Prefix = samples[0].Key;
+            first.NextHop = "0.0.0.0";
+            session.Routing = assess();
+            Check(session.Route == "已修復", "verified direct child and healthy second half");
+            second.Prefix = samples[1].Key;
+            second.NextHop = "0.0.0.0";
+            var defaults = new Session { RouteIndex = 21, Networks = new[] { network } };
+            defaults.Routing = CampusRoutes.Assess(defaults, parents, find);
+            Check(defaults.Route == "正常", "both default campus routes selected without a repair");
+            second.Prefix = network;
+            second.NextHop = "192.0.2.8";
+            Check(assess() == RouteState.Pending, "partial repair cannot mask stale path");
+            second.NextHop = local;
+            var other = new CampusRoutes.Path { Index = 30, Source = "192.0.2.7", Prefix = network };
+            Check(CampusRoutes.Assess(new Session(), new[] { parents[0], other }, find) == RouteState.Pending,
+                "legacy log with ambiguous tunnel");
+        }
+
         private static Session Offline()
         {
             const string start = "[2026-04-01 10:00:00] === VPN monitor started (Service PID: 11) ===";
@@ -79,8 +140,16 @@ namespace AutoVPN
             var online = Session.Read(new[] { start, attempt, up, routes }, 11, 22, at);
             Check(online.Online && !online.CanStart, "live session");
             Check(online.Repairs.Length == 2 && !online.RouteError, "temporary routes");
-            Check(VpnServiceClient.ParentPrefix("140.124.128.0", 17) == "140.124.0.0/16", "parent prefix");
-            Check(VpnServiceClient.ParentPrefix("10.32.0.0", 11) == "10.0.0.0/10", "non-octet parent");
+            const string scope = "[2026-04-01 10:00:03] VPN route scope: 21 140.124.0.0/16";
+            const string unchanged = "[2026-04-01 10:00:04] No eligible split route requires repair.";
+            var scoped = Session.Read(new[] { start, up, scope, unchanged }, 11, 22, at);
+            Check(scoped.RouteIndex == 21 && scoped.Networks.Single() == "140.124.0.0/16", "current scope");
+            Check(scoped.Route == "待確認", "no repair log alone never proves route health");
+            var next = Session.Read(new[] { start, up, scope, routes, attempt, up }, 11, 23, at);
+            Check(next.Route == "檢查中" && next.RouteIndex == 0 && next.Networks.Length == 0 &&
+                next.Repairs.Length == 0, "new session clears route evidence");
+            var routeFailure = Session.Read(new[] { start, up, "[2026-04-01 10:00:05] Route check failed." }, 11, 22, at);
+            Check(routeFailure.Route == "異常" && routeFailure.RouteError, "route failure");
             Check(Session.Read(new[] { start, attempt }, 11, 22, at).State == State.Starting, "not established");
             Check(!online.Expires.HasValue && online.Deadline(4) == at.AddHours(4).AddSeconds(1), "estimated time");
             var actual = Session.Read(new[] { start, expiry, up }, 11, 22, at);
@@ -108,9 +177,9 @@ namespace AutoVPN
             Check(tooltip.Length <= 63 && !tooltip.Contains("路由"), "no clipped route confirmation");
             Check(TrayText.Tooltip(actual, at, 4).Contains("驗證到期　12:00"), "reported expiry label");
             Check(TrayText.Tooltip(offline, at, 4) == "NTUT AutoVPN · 未連線", "no stale countdown");
-            online.RouteError = true;
+            online.Routing = RouteState.Error;
             Check(TrayText.Tooltip(online, at, 4).Contains("路由異常"), "preserve route warning");
-            online.RouteError = false;
+            online.Routing = RouteState.Repaired;
             Check(reminder.Check(online, end.AddMinutes(-6), 4, 5) == null, "early");
             Check(reminder.Check(online, end.AddMinutes(-5), 4, 5) != null, "five minutes");
             Check(reminder.Check(online, end.AddMinutes(-1), 4, 5) == null, "single warning");
@@ -131,6 +200,7 @@ namespace AutoVPN
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 var session = Offline();
+                RouteTests();
                 StartupTests();
                 var now = session.Started.AddMinutes(61);
                 Console.WriteLine("Offline checks passed: " + passed);
@@ -142,6 +212,23 @@ namespace AutoVPN
                         session.State, session.MonitorId, session.ClientId, session.Route, session.Started, session.Deadline(4),
                         !session.Expires.HasValue, Session.Clock(session.Remaining(now, 4)));
                     Check(session.Online && !session.RouteError, "current tunnel or route unavailable");
+                    var parents = CampusRoutes.ActiveParents();
+                    int samples = 0;
+                    using (var routes = new ManagementClass(@"root\StandardCimv2:MSFT_NetRoute"))
+                    {
+                        var status = CampusRoutes.Assess(session, parents, sample =>
+                        {
+                            var chosen = CampusRoutes.Find(routes, sample);
+                            Check(chosen != null && !String.IsNullOrEmpty(chosen.Source), "missing CIM selection");
+                            Console.WriteLine("Sample={0} interface={1} prefix={2} sourceMatchesParent={3} hop={4}",
+                                sample, chosen.Index, chosen.Prefix,
+                                parents.Any(p => p.Index == chosen.Index && p.Source == chosen.Source),
+                                chosen.NextHop == "0.0.0.0" ? "on-link" : chosen.NextHop == chosen.Source ? "self" : "other");
+                            samples++;
+                            return chosen;
+                        });
+                        Check(samples >= 2 && status == session.Routing, "live route checks agree");
+                    }
                 }
                 using (var view = new Dashboard(c => { throw new Exception("Unexpected command"); }, p => {}))
                 using (var bitmap = new Bitmap(view.Width, view.Height))

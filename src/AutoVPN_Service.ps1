@@ -74,6 +74,9 @@ if (Test-Path $LibPath) {
     exit 1
 }
 
+. (Join-Path $ScriptRoot 'lib\vpn_routes.ps1')
+. (Join-Path $ScriptRoot 'lib\vpn_cleanup.ps1')
+
 # --- Initialization helpers ---
 function Invoke-CredentialSetup {
     param([Parameter(Mandatory = $true)] [string] $SetupScript)
@@ -209,14 +212,19 @@ function Send-PasswordToProcess {
 }
 
 function Start-VpnRouteGuard {
-    param([int] $OpenConnectId, [ipaddress] $TunnelAddress)
+    param([int] $OpenConnectId, [ipaddress] $TunnelAddress, [long] $ClientTicks, [object[]] $Baseline)
 
     $scriptPath = Join-Path $PSScriptRoot 'Watch_VpnRoutes.ps1'
     $arguments = @(
         '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
         '-File', "`"$scriptPath`"", '-OpenConnectId', $OpenConnectId,
-        '-TunnelAddress', $TunnelAddress.IPAddressToString
+        '-TunnelAddress', $TunnelAddress.IPAddressToString,
+        '-ClientTicks', "$ClientTicks"
     )
+    # Only entries with this next hop can overlap a newly assigned tunnel.
+    $existing = @($Baseline | Where-Object { $_.NextHop -eq $TunnelAddress.IPAddressToString } |
+        ForEach-Object { "$($_.InterfaceIndex)/$($_.DestinationPrefix)" })
+    if ($existing.Count) { $arguments += @('-ExistingRoutes', ($existing -join ',')) }
     Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden -PassThru -ErrorAction Stop
 }
 
@@ -225,7 +233,8 @@ function Wait-VpnSession {
         [System.Diagnostics.Process] $Process,
         [string] $StatusScript,
         [int] $TimeoutSeconds = 60,
-        [int] $StableSeconds = 30
+        [int] $StableSeconds = 30,
+        [object[]] $Baseline
     )
 
     # Drain both pipes on the PowerShell thread. Event delegates run without
@@ -271,7 +280,7 @@ function Wait-VpnSession {
                 Write-Log 'VPN tunnel established.'
                 if ($address -notlike '*:*') {
                     try {
-                        $guard = Start-VpnRouteGuard -OpenConnectId $Process.Id -TunnelAddress $address
+                        $guard = Start-VpnRouteGuard -OpenConnectId $Process.Id -TunnelAddress $address -ClientTicks $Process.StartTime.ToUniversalTime().Ticks -Baseline $Baseline
                     } catch {
                         $routeCheckFailed = $true
                         Write-Log 'Could not start route check. Automatic reconnect disabled.'
@@ -308,10 +317,16 @@ function Monitor-OpenConnect {
 
     $proc = $null
     try {
+        try {
+            $baseline = @(Get-VpnRouteBaseline -StatePath (Join-Path $RootDir 'vpn_routes.state'))
+        } catch {
+            Write-Log 'Route cleanup or baseline check failed. Login cancelled. No retry.'
+            return $false
+        }
         Write-Log "Attempting to connect to $TargetServer ..."
         $proc = (Start-OpenConnect -Executable $Executable -Username $Credential.UserName -TargetServer $TargetServer -Protocol $Protocol).Process
         Send-PasswordToProcess -Process $proc -Password $Credential.Password
-        return Wait-VpnSession -Process $proc -StatusScript $StatusScript
+        return Wait-VpnSession -Process $proc -StatusScript $StatusScript -Baseline $baseline
     } catch {
         Write-Log ("VPN session error ({0}). No retry." -f $_.Exception.GetType().Name)
         return $false
@@ -367,7 +382,7 @@ function Start-VpnService {
             Write-Log "Established tunnel ended. Reconnecting in $delay seconds."
             Start-Sleep -Seconds $delay
         }
-        Write-Log 'VPN stopped. Check credentials before restarting manually.'
+        Write-Log 'VPN stopped. Review the log before restarting manually.'
     } finally {
         if ($ownsPid) { Remove-Item -LiteralPath $PidFile -ErrorAction SilentlyContinue }
         if ($ownsLock) { $lock.ReleaseMutex() }

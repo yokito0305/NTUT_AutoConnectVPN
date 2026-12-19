@@ -214,7 +214,10 @@ namespace AutoVPN
                 LabelText(g, "連線時長", 20, 171, 100, 26, 14, Muted);
                 LabelText(g, Session.Clock(elapsed), 132, 171, 200, 26, 16, White, true, Latin);
                 LabelText(g, "校網路由", 20, 201, 100, 26, 14, Muted);
-                LabelText(g, session.Route, 132, 201, 200, 26, 14, session.RouteError ? Artwork.Red : White, true);
+                Color routeColor = session.RouteError ? Artwork.Red :
+                    session.Routing == RouteState.Pending ? Artwork.Amber :
+                    session.Routing == RouteState.Checking ? Muted : Artwork.Mint;
+                LabelText(g, session.Route, 132, 201, 200, 26, 14, routeColor, true);
             }
             else
             {

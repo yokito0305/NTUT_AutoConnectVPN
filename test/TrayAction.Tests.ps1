@@ -9,6 +9,12 @@ Describe 'Explicit tray actions' {
         Copy-Item -LiteralPath "$PSScriptRoot\..\src\Invoke_TrayAction.ps1" -Destination $entry
         Set-Content -LiteralPath "$fixture\PidFile" -Value '111'
         Set-Content -LiteralPath "$src\lib\vpn_common.ps1" -Value 'function Write-Log($Message) {}'
+        Set-Content -LiteralPath "$src\lib\vpn_cleanup.ps1" -Value @'
+function Wait-VpnRouteCleanup($StatePath) {
+    $events.Add('cleanup')
+    if ($cleanupFailed) { throw 'cleanup timeout' }
+}
+'@
         Set-Content -LiteralPath "$src\Watch_VpnRoutes.ps1" -Value @'
 param($OpenConnectId,$TunnelAddress)
 $events.Add("repair $OpenConnectId $TunnelAddress")
@@ -44,19 +50,27 @@ function Get-NetIPAddress($AddressFamily,$AddressState) {
 '@
         $events = [Collections.Generic.List[string]]::new()
         $fakeParent = 111
+        $cleanupFailed = $false
     }
 
     AfterEach { $env:LOGFILE = $savedLog }
 
     It 'stops only the verified pair in order' {
         & $entry Disconnect 111 222
-        ($events -join ',') | Should Be 'stop powershell,stop openconnect'
+        ($events -join ',') | Should Be 'stop powershell,stop openconnect,cleanup'
         Test-Path "$fixture\PidFile" | Should Be $false
     }
 
     It 'issues one start for a confirmed reconnect' {
         & $entry Reconnect 111 222
-        ($events -join ',') | Should Be 'stop powershell,stop openconnect,start'
+        ($events -join ',') | Should Be 'stop powershell,stop openconnect,cleanup,start'
+    }
+
+    It 'cancels the new login if the previous cleanup timed out' {
+        $cleanupFailed = $true
+        & $entry Reconnect 111 222
+        $LASTEXITCODE | Should Be 1
+        ($events -join ',') | Should Be 'stop powershell,stop openconnect,cleanup'
     }
 
     It 'leaves an unrelated client alone' {

@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 $RootDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $RootDir 'config\config.ps1')
 . (Join-Path $PSScriptRoot 'lib\vpn_common.ps1')
+. (Join-Path $PSScriptRoot 'lib\vpn_cleanup.ps1')
 $pidPath = Get-VpnConfig -RootDir $RootDir -ConfigKey PidFile
 $env:LOGFILE = Get-VpnConfig -RootDir $RootDir -ConfigKey LogFile
 $servicePath = Join-Path $PSScriptRoot 'AutoVPN_Service.ps1'
@@ -52,6 +53,7 @@ try {
     if ((Get-Content -LiteralPath $pidPath -Raw).Trim() -ne "$MonitorId") { throw 'Service changed.' }
     Remove-Item -LiteralPath $pidPath
     Write-Log 'VPN disconnected from tray.'
+    Wait-VpnRouteCleanup -StatePath (Join-Path $RootDir 'vpn_routes.state')
     if ($Action -eq 'Reconnect') {
         Start-Sleep -Seconds 2
         if ((Test-Path $pidPath) -or (Get-Process -Name openconnect -ErrorAction SilentlyContinue)) {

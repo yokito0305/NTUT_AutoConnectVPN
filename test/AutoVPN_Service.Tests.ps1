@@ -131,6 +131,24 @@ Describe 'AutoVPN_Service Get-CredentialData' {
     }
 }
 
+Describe 'VPN route guard handoff' {
+    function Start-Process {
+        param($FilePath,$ArgumentList,$WindowStyle,[switch]$PassThru)
+        $ArgumentList -join ' '
+    }
+
+    It 'passes the client identity and only baseline routes with the newly assigned next hop' {
+        $baseline = @(
+            [pscustomobject]@{InterfaceIndex=42; DestinationPrefix='198.51.100.0/24'; NextHop='192.0.2.9'}
+            [pscustomobject]@{InterfaceIndex=42; DestinationPrefix='203.0.113.0/24'; NextHop='192.0.2.8'}
+        )
+        $command = Start-VpnRouteGuard -OpenConnectId 123 -TunnelAddress '192.0.2.9' -ClientTicks 123456789012345678 -Baseline $baseline
+        $command | Should Match '-ClientTicks 123456789012345678'
+        $command | Should Match '-ExistingRoutes 42/198.51.100.0/24'
+        $command | Should Not Match '203.0.113'
+    }
+}
+
 Describe 'AutoVPN_Service offline login safety' {
     # A local byte sink, never the actual VPN executable. No network APIs.
     $stub = Join-Path $TestDrive 'stdin-probe.exe'
@@ -170,6 +188,7 @@ class StdinProbe {
         Mock Write-Log {}
         Mock Show-StatusWindow {}
         Mock Start-VpnRouteGuard {}
+        Mock Get-VpnRouteBaseline { @() }
         Mock Get-Process { @() }
     }
 
@@ -236,6 +255,21 @@ class StdinProbe {
         } finally { $p.Dispose() }
     }
 
+    It 'disables reconnect when the route guard returns a readiness timeout' {
+        Mock Start-VpnRouteGuard {
+            $guard = [pscustomobject]@{ ExitCode = 1 }
+            $guard | Add-Member ScriptMethod WaitForExit { param($milliseconds) return $true }
+            $guard | Add-Member ScriptMethod Dispose {}
+            return $guard
+        }
+        $p = (Start-OpenConnect $stub dummy connected.invalid).Process
+        try {
+            Send-PasswordToProcess $p $secret
+            Wait-VpnSession $p '' -StableSeconds 0 | Should Be $false
+        } finally { $p.Dispose() }
+        Assert-MockCalled Start-VpnRouteGuard -Times 1 -Exactly -Scope It
+    }
+
     It 'does not relaunch a tunnel that immediately crashes' {
         Monitor-OpenConnect $stub $dummy connected.invalid '' | Should Be $false
     }
@@ -259,6 +293,14 @@ class StdinProbe {
             if (-not $p.HasExited) { $p.Kill() }
             $p.Dispose()
         }
+    }
+
+    It 'does not start a client when previous cleanup cannot be verified' {
+        Mock Get-VpnRouteBaseline { throw 'unfinished cleanup' }
+        Mock Start-OpenConnect { throw 'unexpected login' }
+        Monitor-OpenConnect $stub $dummy offline.invalid '' | Should Be $false
+        Assert-MockCalled Start-OpenConnect -Times 0 -Exactly -Scope It
+        Assert-MockCalled Get-VpnRouteBaseline -Times 1 -Exactly -Scope It
     }
 
     It 'does not start another process when OpenConnect is running' {

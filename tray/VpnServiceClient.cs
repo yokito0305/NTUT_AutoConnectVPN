@@ -65,51 +65,12 @@ namespace AutoVPN
             }
             if (foreign) return new Session { State = State.Unknown, Detail = "偵測到其他 VPN 程序" };
             var result = Session.Read(Events(), running ? monitor : 0, client, start);
-            if (result.Online && !result.RouteError && result.Repairs.Length > 0)
-            {
-                try
-                {
-                    bool found = HasRoutes(result.Repairs);
-                    result.Route = found ? "直連路由已確認" : "直連路由缺失";
-                    result.RouteError = !found;
-                }
-                catch (ManagementException) { result.Route = "無法確認路由"; result.RouteError = true; }
-            }
+            if (result.Online && result.Routing == RouteState.Pending)
+                result.Routing = CampusRoutes.Check(result);
+            else if (result.Online && result.Routing == RouteState.Checking &&
+                DateTime.Now - result.Started > TimeSpan.FromSeconds(30))
+                result.Routing = RouteState.Pending;
             return result;
-        }
-
-        internal static string ParentPrefix(string destination, int bits)
-        {
-            var address = System.Net.IPAddress.Parse(destination).GetAddressBytes();
-            int parentBits = bits - 1;
-            address[parentBits / 8] &= (byte)~(128 >> (parentBits % 8));
-            return new System.Net.IPAddress(address) + "/" + parentBits;
-        }
-
-        private static bool HasRoutes(string[] prefixes)
-        {
-            // The repair must be on-link on the same interface as its original split route.
-            var parents = new HashSet<string>();
-            var candidates = new List<KeyValuePair<string, string>>();
-            var pending = new HashSet<string>(prefixes);
-            using (var search = new ManagementObjectSearcher(
-                "SELECT Destination,Mask,NextHop,InterfaceIndex FROM Win32_IP4RouteTable"))
-            using (var rows = search.Get())
-            foreach (ManagementObject row in rows)
-            {
-                int bits = 0;
-                foreach (byte octet in System.Net.IPAddress.Parse((string)row["Mask"]).GetAddressBytes())
-                    for (int n = octet; n > 0; n >>= 1) bits += n & 1;
-                string destination = (string)row["Destination"];
-                string prefix = destination + "/" + bits;
-                string adapter = row["InterfaceIndex"] + ":";
-                if ((string)row["NextHop"] != "0.0.0.0") parents.Add(adapter + prefix);
-                else if (bits > 1 && pending.Contains(prefix))
-                    candidates.Add(new KeyValuePair<string, string>(prefix, adapter + ParentPrefix(destination, bits)));
-            }
-            foreach (var entry in candidates)
-                if (parents.Contains(entry.Value)) pending.Remove(entry.Key);
-            return pending.Count == 0;
         }
 
         internal static bool Allowed(Command action, Session session)

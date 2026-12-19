@@ -57,6 +57,8 @@ if (Test-Path $LibPath) {
     exit 1
 }
 
+. (Join-Path $ScriptRoot 'lib\vpn_cleanup.ps1')
+
 function Invoke-StopVpnLogic {
     param(
         [string] $PidPath = $PidFile,
@@ -65,35 +67,43 @@ function Invoke-StopVpnLogic {
 
     $env:LOGFILE = $LogPath
 
-    try { Write-Log "Stop_VPN invoked via batch" } catch { }    if (Test-Path $PidPath) {
-        $ServicePid = Get-Content $PidPath
-        try {
-            Stop-Process -Id $ServicePid -Force -ErrorAction Stop
-            Write-Log ("Stopped monitor script (PID: {0}) by Stop_VPN_Logic.ps1" -f $ServicePid)
-        } catch {
-            Write-Log ("Failed to stop monitor script (PID: {0}): {1}" -f $ServicePid, $_)
-        }
-
-        try {
-            Remove-Item $PidPath -Force
-            Write-Log ("Removed PID file: {0}" -f $PidPath)
-        } catch {
-            Write-Log ("Failed to remove PID file {0}: {1}" -f $PidPath, $_)
-        }
-    } else {
+    Write-Log "Stop_VPN invoked via batch"
+    if (-not (Test-Path -LiteralPath $PidPath)) {
         Write-Log "Stop requested but PID file not found: $PidPath"
+        return
     }
-
-    $oc = Get-Process openconnect -ErrorAction SilentlyContinue
-    if ($oc) {
-        try {
-            $oc | Stop-Process -Force -ErrorAction Stop
-            Write-Log (("Stopped OpenConnect processes (count: {0})" -f $($oc.Count)))
-        } catch {
-            Write-Log (("Failed to stop OpenConnect processes: {0}" -f $_))
+    try {
+        $servicePid = [int](Get-Content -LiteralPath $PidPath -Raw)
+        $monitor = Get-Process -Id $servicePid -ErrorAction Stop
+        $service = Get-CimInstance Win32_Process -Filter "ProcessId=$servicePid" -ErrorAction Stop
+        $expected = Join-Path $ScriptRoot 'AutoVPN_Service.ps1'
+        if ($monitor.ProcessName -notin 'powershell','pwsh' -or
+            $service.CommandLine -notmatch [regex]::Escape($expected) -or $monitor.HasExited) {
+            throw 'Monitor identity changed.'
         }
-    } else {
-        Write-Log "No OpenConnect process found to stop."
+        # Never terminate an OpenConnect owned by another application.
+        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$servicePid AND Name='openconnect.exe'" -ErrorAction Stop)
+        if ($children.Count -gt 1) { throw 'Ambiguous OpenConnect process.' }
+        $client = $null
+        if ($children.Count) {
+            $client = Get-Process -Id $children[0].ProcessId -ErrorAction Stop
+            if ($client.ProcessName -ne 'openconnect' -or $client.StartTime -lt $monitor.StartTime) {
+                throw 'Client identity changed.'
+            }
+        }
+        $monitor.Kill()
+        if (-not $monitor.WaitForExit(5000)) { throw 'Monitor stop timed out.' }
+        if ($client -and -not $client.HasExited) {
+            $client.Kill()
+            if (-not $client.WaitForExit(5000)) { throw 'Tunnel stop timed out.' }
+        }
+        if ((Get-Content -LiteralPath $PidPath -Raw).Trim() -ne "$servicePid") { throw 'Service changed.' }
+        Remove-Item -LiteralPath $PidPath -ErrorAction Stop
+        Wait-VpnRouteCleanup -StatePath (Join-Path $RootDir 'vpn_routes.state')
+        Write-Log 'VPN stopped from batch.'
+    } catch {
+        Write-Log "Stop or route cleanup failed: $($_.Exception.Message)"
+        throw
     }
 }
 

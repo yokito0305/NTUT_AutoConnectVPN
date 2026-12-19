@@ -13,9 +13,25 @@ namespace AutoVPN
         internal int MonitorId, ClientId;
         internal DateTime Started;
         internal DateTime? Expires;
-        internal string Route = "尚未確認";
+        internal RouteState Routing = RouteState.Pending;
+        internal int RouteIndex;
+        internal string[] Networks = new string[0];
         internal string[] Repairs = new string[0];
-        internal bool RouteError;
+        internal bool RouteError { get { return Routing == RouteState.Error; } }
+        internal string Route
+        {
+            get
+            {
+                switch (Routing)
+                {
+                    case RouteState.Checking: return "檢查中";
+                    case RouteState.Normal: return "正常";
+                    case RouteState.Repaired: return "已修復";
+                    case RouteState.Error: return "異常";
+                    default: return "待確認";
+                }
+            }
+        }
         internal string Detail = "等待連線";
         internal bool Online { get { return State == State.Online; } }
         internal bool CanStart { get { return (State == State.Offline || State == State.Failed) && MonitorId == 0 && ClientId == 0; } }
@@ -46,9 +62,10 @@ namespace AutoVPN
                     if (message.StartsWith("===")) active = message.Contains("Service PID: " + monitor + ")");
                     established = failed = false;
                     result.Expires = null;
-                    result.Route = "尚未確認";
+                    result.Routing = RouteState.Pending;
+                    result.RouteIndex = 0;
+                    result.Networks = new string[0];
                     result.Repairs = new string[0];
-                    result.RouteError = false;
                     result.Detail = "連線中";
                 }
                 else if (message.StartsWith("Authentication failed") || message.StartsWith("Tunnel setup timed out") ||
@@ -68,6 +85,7 @@ namespace AutoVPN
                 {
                     established = true;
                     result.Started = when;
+                    result.Routing = RouteState.Checking;
                 }
                 else if (message.StartsWith("Session authentication will expire at "))
                 {
@@ -77,18 +95,23 @@ namespace AutoVPN
                         CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out date) && date > when)
                         result.Expires = date;
                 }
+                else if (message.StartsWith("Waiting for VPN network configuration"))
+                    result.Routing = RouteState.Checking;
+                else if (message.StartsWith("VPN route scope: "))
+                {
+                    string[] scope = message.Substring("VPN route scope: ".Length).Split(' ');
+                    int index;
+                    result.RouteIndex = scope.Length == 2 && Int32.TryParse(scope[0], out index) && index > 0 ? index : -1;
+                    result.Networks = result.RouteIndex > 0 ? scope[1].Split(',') : new string[0];
+                }
                 else if (message.StartsWith("Verified temporary VPN routes: "))
                 {
                     result.Repairs = message.Substring("Verified temporary VPN routes: ".Length).Split(new[] { ", " }, StringSplitOptions.None);
-                    result.Route = "已套用直連路由";
-                    result.RouteError = false;
+                    result.Routing = RouteState.Pending;
                 }
-                else if (message.StartsWith("No eligible split route")) result.Route = "未發現需修正的路由";
+                else if (message.StartsWith("No eligible split route")) result.Routing = RouteState.Pending;
                 else if (message.StartsWith("Route check failed") || message.StartsWith("Could not start route"))
-                {
-                    result.RouteError = true;
-                    result.Route = "路由檢查失敗";
-                }
+                    result.Routing = RouteState.Error;
             }
             if (client != 0 && (!active || monitor == 0 || (established && result.Started.AddSeconds(2) < clientStart)))
             {

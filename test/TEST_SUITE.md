@@ -4,28 +4,32 @@
 
 | 測試檔案 | 測試數量 | 狀態 | 用途 |
 |---------|--------|------|------|
-| `AutoVPN_Service.Tests.ps1` | 22 | ✅ 通過 | VPN 服務核心功能與單一實例保護 |
+| `AutoVPN_Service.Tests.ps1` | 25 | ✅ 通過 | VPN 服務核心功能、路由紀錄交接與登入保護 |
 | `Check_VPN_Status.Tests.ps1` | 2 | ✅ 通過 | VPN 狀態查詢與多進程處理 |
 | `Set_VPN_Credential.Tests.ps1` | 3 | ✅ 通過 | 本機憑證儲存與輸入驗證 |
-| `Stop_VPN_Logic.Tests.ps1` | 2 | ✅ 通過 | VPN 停止邏輯 |
+| `Stop_VPN_Logic.Tests.ps1` | 3 | ✅ 通過 | VPN 停止邏輯與程序身分檢查 |
 | `VpnCommon.Tests.ps1` | 2 | ✅ 通過 | 共用函式庫功能 |
-| `VpnRoutes.Tests.ps1` | 9 | ✅ 通過 | Windows 路由選擇與清理 |
-| `TrayAction.Tests.ps1` | 4 | ✅ 通過 | 模擬中斷、重連、修復與程序身分變更 |
-| **Pester 合計** | **44** | **✅ 全部通過** | - |
+| `VpnRoutes.Tests.ps1` | 14 | ✅ 通過 | 預設校網直連路由、選路與衝突保護 |
+| `VpnRouteReadiness.Tests.ps1` | 12 | ✅ 通過 | 位址與分流路由延遲、逾時、程序退出和日誌 |
+| `VpnCleanup.Tests.ps1` | 20 | ✅ 通過 | 模擬直連路由續期、清理、異常退出與舊紀錄復原 |
+| `TrayAction.Tests.ps1` | 5 | ✅ 通過 | 模擬中斷、重連、修復、清理逾時與程序身分變更 |
+| **Pester 合計** | **86** | **✅ 全部通過** | - |
 
 ### 系統匣測試
 
 在專案根目錄執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tray\build.ps1 -Test`。獨立的 `Tray.Tests.cs` 使用模擬日誌檢查連線狀態、到期時間、提醒去重、選單保護及圖示，再離屏繪製面板。
 
+選路測試使用模擬的本機位址和路由表，涵蓋同張網卡殘留舊下一跳、來源 IP 不符、預設閘道、部分網段修復、缺少直連路由和前次連線的舊紀錄。僅憑「未新增路由」的日誌不能判定正常。
+
 自啟測試會在暫存資料夾操作真正的 Windows 捷徑，檢查選單預設值、目標程式、參數、工作目錄、取消自啟、切換版本與同名檔案保護。測試完成後會移除測試捷徑，不會修改使用者的啟動資料夾。
 
-若目前已有連線，可將 `-Test` 改為 `-Live`，額外唯讀檢查本機監控程序、OpenConnect 子程序、日誌和已記錄的直連路由。可加上 `-Preview "$env:TEMP\AutoVPN-preview.png"` 輸出面板。測試不會啟動 VPN 或傳送登入請求。
+若目前已有連線，可將 `-Test` 改為 `-Live`，額外唯讀檢查本機監控程序、OpenConnect 子程序、日誌及每個分流網段兩個範例位址的來源、網卡和下一跳。測試會比對面板狀態和本機選路結果，通過時面板仍可能顯示「待確認」。可加上 `-Preview "$env:TEMP\AutoVPN-preview.png"` 輸出面板。測試不會啟動 VPN 或傳送登入請求。
 
 ---
 
 ## 詳細測試清單
 
-### 1. AutoVPN_Service.Tests.ps1 (22 個測試)
+### 1. AutoVPN_Service.Tests.ps1 (25 個測試)
 
 #### 1.1 認證處理 (3 個測試)
 
@@ -97,7 +101,7 @@ $result.Credential.UserName | Should Be 'user1'
 
 ---
 
-#### 1.5 離線登入與重連保護（13 個測試）
+#### 1.5 路由紀錄交接、離線登入與重連保護（16 個測試）
 
 測試會用 `Add-Type` 在 Pester 的暫存目錄編譯本機接收程式。它只讀取假密碼的位元組並輸出預設的測試訊息，不會連線 VPN。服務測試會模擬程序查詢、日誌寫入和狀態視窗。
 
@@ -105,7 +109,8 @@ $result.Credential.UserName | Should Be 'user1'
 - 模擬超過三秒才收到 HTTP 512、無法確認成功、啟動逾時，以及隧道建立後收到驗證錯誤。
 - 檢查穩定連線才允許重連、短暫連線立即結束時停止，以及已有 OpenConnect 時不重複啟動。
 - 檢查初次失敗只啟動一次、重連失敗不再啟動，並確認移除 PID 檔。
-- 確認服務將隧道位址交給路由監控程序，啟動監控失敗時不重新登入。
+- 確認服務將隧道位址交給路由監控程序。若監控無法啟動或因等待逾時回傳非零退出碼，即使隧道曾穩定連線，也不會自動重新登入。
+- 確認監控收到本次程序啟動時間和先前已存在的相符路由，並驗證清理檢查失敗時不會啟動登入程序。
 
 ---
 
@@ -138,24 +143,15 @@ Show-VpnStatus -ProcessName 'openconnect'
 
 ---
 
-### 4. Stop_VPN_Logic.Tests.ps1 (2 個測試)
+### 4. Stop_VPN_Logic.Tests.ps1 (3 個測試)
 
 #### 測試清單
 
 | 測試名稱 | 測試對象 | 預期行為 | 驗證方式 |
 |---------|---------|--------|--------|
 | **logs missing PID files gracefully** | `Invoke-StopVpnLogic` | PID 檔案不存在時優雅地記錄錯誤 | 驗證日誌包含特定文字 |
-| **stops the monitored process when PID file exists** | `Invoke-StopVpnLogic` | 當 PID 檔案存在時停止對應進程 | 驗證 `Stop-Process` 被正確呼叫 |
-
-**目的**：確保 VPN 停止邏輯的容錯能力
-
-```powershell
-# 測試範例
-Set-Content -Path $pidPath -Value 1234
-Mock -CommandName Stop-Process {}
-Invoke-StopVpnLogic -PidPath $pidPath -LogPath $logPath
-Assert-MockCalled -CommandName Stop-Process -Times 1 -ParameterFilter { $Id -eq 1234 }
-```
+| **stops the monitored pair then waits for cleanup** | `Invoke-StopVpnLogic` | 停止服務與所屬隧道後等待清理 | 檢查模擬事件順序 |
+| **does not stop a foreign service or its tunnel when a PID is stale** | `Invoke-StopVpnLogic` | 當 PID 已被其他程序使用時取消操作 | 確認沒有終止任何程序 |
 
 ---
 
@@ -181,9 +177,25 @@ SecureStringToPlainText $secure | Should Be 'p@ssw0rd'
 
 ---
 
-### 6. VpnRoutes.Tests.ps1（9 個測試）
+### 6. VpnRoutes.Tests.ps1（14 個測試）
+
+北科校網測試涵蓋原本的 `/16` 已生效、選到同一張網卡的舊下一跳、位址或網卡不符、已有可用的 `/17`，以及與其他網卡或永久路由衝突的情況。
 
 以測試用路由表取代 Windows 網路命令，檢查網段二分、健康路徑、其他網卡、主機例外與衝突處理。若新路由驗證失敗，測試會確認程式只回收自己建立的臨時項目，保留永久路由。
+
+### 7. VpnRouteReadiness.Tests.ps1（12 個測試）
+
+模擬手動重連時同一張網卡保留舊路由、新位址從尚未出現轉為 `Tentative` 和 `Preferred`，以及分流路由稍後才出現的情況。另測試查詢次數上限、重複位址、程序退出與 CIM 錯誤。用模擬程序和網路命令執行監控腳本，檢查成功與逾時的日誌及退出碼。
+
+### 8. VpnCleanup.Tests.ps1（20 個測試）
+
+以模擬隧道驗證兩條校網 `/17` 從建立、每 30 秒續期到斷線清理的順序。另模擬第二個半區選到錯誤來源 IP，確認程式撤回兩條新路由，停用自動重連。
+
+使用暫存目錄、獨立互斥鎖和模擬程序執行路由監控腳本。測試只操作記憶體內的路由表，驗證連線前已存在的路由、永久路由、其他網卡和不同下一跳都受到保護。另測試暫時直連路由與分流路由的清理順序、舊紀錄復原、紀錄損壞、程序 ID 重用、移除失敗和期限保護。
+
+### 9. TrayAction.Tests.ps1（5 個測試）
+
+以隔離副本模擬中斷、手動重連和修復。重連前須先完成舊連線清理，若清理逾時則不得啟動新服務。
 
 ## 測試執行
 

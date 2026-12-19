@@ -7,3 +7,5 @@ AGENTS.md
 .codex/
 /AutoVPN.exe
 /AutoVPN.ini
+/vpn_routes.state
+/vpn_routes.state.lease
