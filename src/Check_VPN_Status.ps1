@@ -24,7 +24,8 @@ function Show-VpnStatus {
     if ($OC_Processes.Count -gt 0) {
         Write-Host "[VPN Connection]" -NoNewline
         $PidList = ($OC_Processes | Select-Object -ExpandProperty Id) -join ' '
-        Write-Host " * Connected (PID: $PidList)" -ForegroundColor Green
+        Write-Host " * OpenConnect running (PID: $PidList)" -ForegroundColor Green
+        Write-Host "       Check vpn_history.log for tunnel and route status."
 
         # Use the first process for duration calculation
         $FirstProcess = $OC_Processes[0]

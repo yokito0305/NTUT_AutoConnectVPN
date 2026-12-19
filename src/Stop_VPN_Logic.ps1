@@ -25,7 +25,7 @@ function Assert-Elevation {
 
 # Elevate once when invoked directly to avoid repeated prompts when chained
 if ($MyInvocation.InvocationName -ne '.') {
-    Ensure-Elevation
+    Assert-Elevation
 }
 
 # Determine project root (parent of this script's folder) so scripts are relocatable

@@ -4,18 +4,19 @@
 
 | 測試檔案 | 測試數量 | 狀態 | 用途 |
 |---------|--------|------|------|
-| `AutoVPN_Service.Tests.ps1` | 21 | ✅ 通過 | VPN 服務核心功能與單一實例保護 |
+| `AutoVPN_Service.Tests.ps1` | 22 | ✅ 通過 | VPN 服務核心功能與單一實例保護 |
 | `Check_VPN_Status.Tests.ps1` | 2 | ✅ 通過 | VPN 狀態查詢與多進程處理 |
 | `Set_VPN_Credential.Tests.ps1` | 3 | ✅ 通過 | 本機憑證儲存與輸入驗證 |
 | `Stop_VPN_Logic.Tests.ps1` | 2 | ✅ 通過 | VPN 停止邏輯 |
 | `VpnCommon.Tests.ps1` | 2 | ✅ 通過 | 共用函式庫功能 |
-| **合計** | **30** | **✅ 全部通過** | - |
+| `VpnRoutes.Tests.ps1` | 9 | ✅ 通過 | Windows 路由選擇與清理 |
+| **合計** | **40** | **✅ 全部通過** | - |
 
 ---
 
 ## 詳細測試清單
 
-### 1. AutoVPN_Service.Tests.ps1 (21 個測試)
+### 1. AutoVPN_Service.Tests.ps1 (22 個測試)
 
 #### 1.1 認證處理 (3 個測試)
 
@@ -87,7 +88,7 @@ $result.Credential.UserName | Should Be 'user1'
 
 ---
 
-#### 1.5 離線登入與重連保護（12 個測試）
+#### 1.5 離線登入與重連保護（13 個測試）
 
 測試會用 `Add-Type` 在 Pester 的暫存目錄編譯本機接收程式。它只讀取假密碼的位元組並輸出預設的測試訊息，不會連線 VPN。服務測試會模擬程序查詢、日誌寫入和狀態視窗。
 
@@ -95,6 +96,7 @@ $result.Credential.UserName | Should Be 'user1'
 - 模擬超過三秒才收到 HTTP 512、無法確認成功、啟動逾時，以及隧道建立後收到驗證錯誤。
 - 檢查穩定連線才允許重連、短暫連線立即結束時停止，以及已有 OpenConnect 時不重複啟動。
 - 檢查初次失敗只啟動一次、重連失敗不再啟動，並確認移除 PID 檔。
+- 確認服務將隧道位址交給路由監控程序，啟動監控失敗時不重新登入。
 
 ---
 
@@ -169,6 +171,10 @@ SecureStringToPlainText $secure | Should Be 'p@ssw0rd'
 ```
 
 ---
+
+### 6. VpnRoutes.Tests.ps1（9 個測試）
+
+以測試用路由表取代 Windows 網路命令，檢查網段二分、健康路徑、其他網卡、主機例外與衝突處理。若新路由驗證失敗，測試會確認程式只回收自己建立的臨時項目，保留永久路由。
 
 ## 測試執行
 

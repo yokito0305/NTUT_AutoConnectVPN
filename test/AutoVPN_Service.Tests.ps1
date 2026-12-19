@@ -167,6 +167,7 @@ class StdinProbe {
     BeforeEach {
         Mock Write-Log {}
         Mock Show-StatusWindow {}
+        Mock Start-VpnRouteGuard {}
         Mock Get-Process { @() }
     }
 
@@ -219,6 +220,16 @@ class StdinProbe {
             Wait-VpnSession $p '' -StableSeconds 0 | Should Be $true
         } finally { $p.Dispose() }
         Assert-MockCalled Show-StatusWindow -Times 1 -Exactly -Scope It
+        Assert-MockCalled Start-VpnRouteGuard -Times 1 -Exactly -Scope It -ParameterFilter { "$TunnelAddress" -eq '192.0.2.1' }
+    }
+
+    It 'disables reconnect on route guard failure even after a stable connection' {
+        Mock Start-VpnRouteGuard { throw 'simulated route check failure' }
+        $p = (Start-OpenConnect $stub dummy connected.invalid).Process
+        try {
+            Send-PasswordToProcess $p $secret
+            Wait-VpnSession $p '' -StableSeconds 0 | Should Be $false
+        } finally { $p.Dispose() }
     }
 
     It 'does not relaunch a tunnel that immediately crashes' {

@@ -204,6 +204,18 @@ function Send-PasswordToProcess {
     $Process.StandardInput.Close()
 }
 
+function Start-VpnRouteGuard {
+    param([int] $OpenConnectId, [ipaddress] $TunnelAddress)
+
+    $scriptPath = Join-Path $PSScriptRoot 'Watch_VpnRoutes.ps1'
+    $arguments = @(
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', "`"$scriptPath`"", '-OpenConnectId', $OpenConnectId,
+        '-TunnelAddress', $TunnelAddress.IPAddressToString
+    )
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden -PassThru -ErrorAction Stop
+}
+
 function Wait-VpnSession {
     param(
         [System.Diagnostics.Process] $Process,
@@ -218,6 +230,8 @@ function Wait-VpnSession {
     $pending = @($readers[0].ReadLineAsync(), $readers[1].ReadLineAsync())
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $connected = $false
+    $guard = $null
+    $routeCheckFailed = $false
     $authFailure = @(
         'auth-failed', 'authentication failed', 'failed to complete authentication',
         'invalid username or password', 'login failed', '(?:HTTP/\S+\s+|Unexpected )512\b',
@@ -242,18 +256,32 @@ function Wait-VpnSession {
                 Write-Log 'Authentication failed or additional input required. No retry.'
                 return $false
             }
-            if (-not $connected -and $line -match '^Configured as [0-9a-f:.]+.*?, with SSL') {
+            if (-not $connected -and $line -match '^Configured as (?<address>[0-9a-f:.]+).*?, with SSL') {
+                $address = $Matches.address
                 $connected = $true
                 $timer.Restart()
                 Write-Log 'VPN tunnel established.'
+                if ($address -notlike '*:*') {
+                    try {
+                        $guard = Start-VpnRouteGuard -OpenConnectId $Process.Id -TunnelAddress $address
+                    } catch {
+                        $routeCheckFailed = $true
+                        Write-Log 'Could not start route check. Automatic reconnect disabled.'
+                    }
+                }
                 Show-StatusWindow -StatusScript $StatusScript
             }
         }
         if (-not $progress) { Start-Sleep -Milliseconds 100 }
     }
     Write-Log ("OpenConnect exited (code {0})." -f $Process.ExitCode)
+    $stable = $timer.Elapsed.TotalSeconds -ge $StableSeconds
+    if ($guard) {
+        $routeCheckFailed = -not $guard.WaitForExit(10000) -or $guard.ExitCode -ne 0
+        $guard.Dispose()
+    }
     # A repeatedly crashing client must not create a rapid re-login loop.
-    return ($connected -and $timer.Elapsed.TotalSeconds -ge $StableSeconds)
+    return ($connected -and $stable -and -not $routeCheckFailed)
 }
 
 function Monitor-OpenConnect {
