@@ -17,6 +17,8 @@
 
 在專案根目錄執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tray\build.ps1 -Test`。獨立的 `Tray.Tests.cs` 使用模擬日誌檢查連線狀態、到期時間、提醒去重、選單保護及圖示，再離屏繪製面板。
 
+自啟測試會在暫存資料夾操作真正的 Windows 捷徑，檢查選單預設值、目標程式、參數、工作目錄、取消自啟、切換版本與同名檔案保護。測試完成後會移除測試捷徑，不會修改使用者的啟動資料夾。
+
 若目前已有連線，可將 `-Test` 改為 `-Live`，額外唯讀檢查本機監控程序、OpenConnect 子程序、日誌和已記錄的直連路由。可加上 `-Preview "$env:TEMP\AutoVPN-preview.png"` 輸出面板。測試不會啟動 VPN 或傳送登入請求。
 
 ---

@@ -12,22 +12,27 @@ namespace AutoVPN
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            bool startup = Array.Exists(args, arg => String.Equals(arg, StartupShortcut.Argument, StringComparison.OrdinalIgnoreCase));
             bool first;
             using (var reveal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NTUT_AutoVPN_Tray", out first))
             {
-                if (!first) { reveal.Set(); return; }
+                if (!first)
+                {
+                    if (!startup) reveal.Set();
+                    return;
+                }
                 try
                 {
-                    using (var tray = new TrayApp(AppDomain.CurrentDomain.BaseDirectory, reveal))
+                    using (var tray = new TrayApp(AppDomain.CurrentDomain.BaseDirectory, reveal, startup))
                         Application.Run(tray);
                 }
                 catch (Exception error)
                 {
-                    MessageBox.Show(error.Message, "NTUT AutoVPN", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    if (!startup) MessageBox.Show(error.Message, "NTUT AutoVPN", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
@@ -75,14 +80,15 @@ namespace AutoVPN
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
         private readonly Dashboard panel;
         private Session session = new Session { State = State.Unknown, Detail = "讀取連線狀態中" };
-        private bool polling, executing, closing;
+        private bool polling, executing, closing, quietFirstRead;
         private DateTime nextRead, cooldown;
         private string iconKey;
         private bool Busy { get { return executing || DateTime.UtcNow < cooldown; } }
 
-        internal TrayApp(string root, EventWaitHandle reveal)
+        internal TrayApp(string root, EventWaitHandle reveal, bool startup)
         {
             this.reveal = reveal;
+            quietFirstRead = startup;
             service = new VpnServiceClient(root);
             prefs = new Preferences(root);
             panel = new Dashboard(Execute, p => menu.Show(p));
@@ -102,9 +108,13 @@ namespace AutoVPN
             var numeric = new ToolStripMenuItem("圖示顯示剩餘分鐘") { Checked = prefs.Numeric, CheckOnClick = true };
             numeric.Click += delegate { prefs.Numeric = numeric.Checked; Save(); };
             menu.Items.Add(numeric);
+            var shortcut = new StartupShortcut(Environment.GetFolderPath(Environment.SpecialFolder.Startup,
+                Environment.SpecialFolderOption.DoNotVerify), Application.ExecutablePath);
+            var startupItem = new StartupMenuItem(shortcut, Notify);
+            menu.Items.Add(startupItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("結束系統匣（保留 VPN）", null, delegate { ExitThread(); });
-            menu.Opening += delegate { RefreshView(); };
+            menu.Opening += delegate { startupItem.RefreshState(); RefreshView(); };
             tray.ContextMenuStrip = menu;
             tray.MouseClick += delegate(object sender, MouseEventArgs e) {
                 if (e.Button == MouseButtons.Left) panel.Reveal(Cursor.Position);
@@ -161,7 +171,9 @@ namespace AutoVPN
             polling = false;
             if (closing || executing) return;
             nextRead = DateTime.UtcNow.AddSeconds(4);
-            if (fresh.State == State.Failed && session.State != State.Failed)
+            // At Windows sign-in an old log entry is not a new connection event.
+            if (quietFirstRead) quietFirstRead = false;
+            else if (fresh.State == State.Failed && session.State != State.Failed)
                 Notify(fresh.Detail + "。請先檢查日誌與帳密。");
             else if (fresh.Online && fresh.RouteError && !session.RouteError)
                 Notify("校網路由異常，請檢查日誌。");

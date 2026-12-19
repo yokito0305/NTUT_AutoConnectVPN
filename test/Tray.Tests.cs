@@ -1,6 +1,8 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace AutoVPN
@@ -12,6 +14,57 @@ namespace AutoVPN
         {
             if (!condition) throw new Exception(name);
             ++passed;
+        }
+
+        // All shortcut operations, including the actual WinForms click, use a scratch folder.
+        private static void StartupTests()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "AutoVPN 測試 " + Guid.NewGuid().ToString("N"));
+            string folder = Path.Combine(root, "Startup");
+            string path = Path.Combine(folder, StartupShortcut.FileName);
+            string exe = Path.Combine(root, "AutoVPN.exe");
+            var original = new StartupShortcut(folder, exe);
+            var moved = new StartupShortcut(folder, Path.Combine(root, "New version", "AutoVPN.exe"));
+            using (var item = new StartupMenuItem(original, message => { throw new Exception(message); }))
+            try
+            {
+                item.RefreshState();
+                Check(!item.Checked && item.Enabled && !Directory.Exists(folder), "startup off without side effects");
+                item.PerformClick();
+                Check(item.Checked && File.Exists(path), "opt in through the menu");
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+                try
+                {
+                    dynamic link = shell.CreateShortcut(path);
+                    try
+                    {
+                        Check((string)link.TargetPath == exe && (string)link.Arguments == "--startup", "tray only, no BAT or VPN command");
+                        Check((string)link.WorkingDirectory == root, "portable working directory");
+                    }
+                    finally { Marshal.FinalReleaseComObject((object)link); }
+                }
+                finally { Marshal.FinalReleaseComObject((object)shell); }
+                Check(moved.Read() == StartupState.OtherCopy, "recognize a different portable copy");
+                moved.Toggle(StartupState.OtherCopy);
+                Check(moved.Read() == StartupState.On && original.Read() == StartupState.OtherCopy, "explicit relocation");
+                bool refused = false;
+                try { original.Toggle(StartupState.On); }
+                catch (InvalidOperationException) { refused = true; }
+                Check(refused && moved.Read() == StartupState.On, "stale checkbox cannot delete a different copy");
+                original.Toggle(StartupState.OtherCopy);
+                item.RefreshState();
+                item.PerformClick();
+                Check(!item.Checked && Directory.GetFiles(folder).Length == 0, "opt out removes only the shortcut");
+                File.WriteAllText(path, "unrelated file");
+                item.RefreshState();
+                Check(!item.Enabled && !item.Checked && File.ReadAllText(path) == "unrelated file", "leave an unrelated file intact");
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+                if (Directory.Exists(folder)) Directory.Delete(folder);
+                if (Directory.Exists(root)) Directory.Delete(root);
+            }
         }
 
         private static Session Offline()
@@ -78,6 +131,7 @@ namespace AutoVPN
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 var session = Offline();
+                StartupTests();
                 var now = session.Started.AddMinutes(61);
                 Console.WriteLine("Offline checks passed: " + passed);
                 if (args[1] == "live")

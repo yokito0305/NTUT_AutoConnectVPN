@@ -1,6 +1,8 @@
 # NTUT AutoVPN
 
-在 Windows 上使用 OpenConnect 和 PowerShell 連線到臺北科技大學 VPN。v1.1.0 新增免安裝的 **AutoVPN 系統匣程式**，可查看剩餘時間、接收到期提醒和管理連線。原有 BAT 操作方式繼續支援。
+在 Windows 上使用 OpenConnect 和 PowerShell 連線到臺北科技大學 VPN。可透過免安裝的 `AutoVPN.exe` 查看剩餘時間、接收到期提醒及管理連線，也可繼續使用 BAT。
+
+**v1.2.0 新增「登入 Windows 時啟動系統匣」**。預設關閉。勾選後只讓圖示常駐，仍需手動連線 VPN。
 
 > **登入失敗三次可能導致 IP 被封鎖。** 若連線未成功，請先查看 `vpn_history.log`。請勿反覆按「連線」、「重新連線」或執行 `Start_VPN.bat`。
 
@@ -10,12 +12,14 @@
 
 ### Windows 64 位元完整包（建議）
 
-下載 [NTUT_AutoVPN_v1.1.0.zip](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.1.0/NTUT_AutoVPN_v1.1.0.zip)，完整解壓縮至可寫入的資料夾。內含 `AutoVPN.exe`、OpenConnect 9.12、相依檔案、路由監控腳本和四個 BAT 入口，無須另外下載 `openconnect-core-win64.zip` 或執行 `Setup.bat`。系統匣程式使用 .NET Framework 4.8。
+下載 [NTUT_AutoVPN_v1.2.0.zip](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.2.0/NTUT_AutoVPN_v1.2.0.zip)，完整解壓縮至可寫入的資料夾。內含 `AutoVPN.exe`、OpenConnect 9.12、相依檔案、路由監控腳本和四個 BAT 入口，無須另外下載 `openconnect-core-win64.zip` 或執行 `Setup.bat`。系統匣程式使用 .NET Framework 4.8。
 
-**從舊版升級**時，請先結束舊版服務，再將新版解壓縮至新資料夾。請勿混用不同版本的 `src` 和 `bin`。若想核對下載檔案，在下載目錄執行下列指令，將輸出與同一版的 `SHA256SUMS.txt` 比對。
+**從舊版升級**時，請在方便中斷連線時停止舊版 VPN 服務，並結束舊版系統匣。將新版完整解壓縮至新資料夾，請勿混用不同版本的 `src` 和 `bin`。
+
+若要核對下載檔案，在下載目錄執行下列指令，將輸出與 [SHA256SUMS.txt](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.2.0/SHA256SUMS.txt) 比對。
 
 ```powershell
-Get-FileHash .\NTUT_AutoVPN_v1.1.0.zip -Algorithm SHA256
+Get-FileHash .\NTUT_AutoVPN_v1.2.0.zip -Algorithm SHA256
 ```
 
 ### 從原始碼安裝
@@ -60,6 +64,20 @@ cd NTUT_AutoConnectVPN
 - **結束系統匣**會保留 VPN。開啟面板、定時檢查和到期提醒都不會送出帳密或觸發重連。背景服務的斷線處理仍依下方規則執行。使用 BAT 啟動時仍會顯示原本的狀態視窗。
 
 面板以 Segoe UI Semibold 顯示時間，中文使用微軟正黑體。倒數與到期時間並排顯示，方便快速查看。若校內服務無法使用，可從右鍵選單選「檢查並修復路由」，這項操作只處理現有隧道，不會重新登入。
+
+### 登入 Windows 時啟動系統匣
+
+雙擊 `AutoVPN.exe`，在工作列右下角右鍵點選盾牌，勾選 **登入 Windows 時啟動系統匣**。此選項預設關閉，只對目前的 Windows 使用者生效。下次登入 Windows 時，程式會在系統匣常駐，不彈出面板、不讀取 VPN 帳密，也不會啟動 VPN 服務。
+
+| 操作 | 結果 |
+| --- | --- |
+| 勾選或取消勾選 | 在個人的[啟動資料夾](https://support.microsoft.com/en-gb/windows/experience/startup-boot/configure-startup-applications-in-windows)建立或移除 `NTUT AutoVPN.lnk`。捷徑只執行 `AutoVPN.exe --startup`，複製 `AutoVPN.ini` 不會啟用此功能。 |
+| 結束系統匣（保留 VPN） | 圖示與提醒關閉。背景 VPN 服務繼續運作，下次登入 Windows 時的啟動設定也會保留。 |
+| 手動重開同一資料夾的程式 | 回到系統匣並讀取目前狀態。若原隧道仍在，倒數會沿用原本的建立時間。若已斷線，不會因為重開程式而登入。 |
+| 程式已常駐時再次啟動 | 手動雙擊會顯示面板。Windows 自動啟動時則安靜退出第二個程序。 |
+| 搬移或升級 | 結束舊版系統匣後，從新資料夾開啟程式。若捷徑仍指向舊版，點選「切換至此版本」並確認。同名的其他捷徑不會被覆寫。 |
+
+刪除程式前請先取消勾選。若已刪除程式，可在檔案總管的網址列輸入 `shell:startup`，手動移除 `NTUT AutoVPN.lnk`。
 
 ## 登入與重連規則
 
