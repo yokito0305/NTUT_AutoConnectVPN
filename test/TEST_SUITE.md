@@ -4,18 +4,18 @@
 
 | 測試檔案 | 測試數量 | 狀態 | 用途 |
 |---------|--------|------|------|
-| `AutoVPN_Service.Tests.ps1` | 13 | ✅ 通過 | VPN 服務核心功能與單一實例保護 |
+| `AutoVPN_Service.Tests.ps1` | 21 | ✅ 通過 | VPN 服務核心功能與單一實例保護 |
 | `Check_VPN_Status.Tests.ps1` | 2 | ✅ 通過 | VPN 狀態查詢與多進程處理 |
-| `Set_VPN_Credential.Tests.ps1` | 3 | ✅ 通過 | 認證設定腳本結構驗證 |
+| `Set_VPN_Credential.Tests.ps1` | 3 | ✅ 通過 | 本機憑證儲存與輸入驗證 |
 | `Stop_VPN_Logic.Tests.ps1` | 2 | ✅ 通過 | VPN 停止邏輯 |
 | `VpnCommon.Tests.ps1` | 2 | ✅ 通過 | 共用函式庫功能 |
-| **合計** | **22** | **✅ 全部通過** | - |
+| **合計** | **30** | **✅ 全部通過** | - |
 
 ---
 
 ## 詳細測試清單
 
-### 1. AutoVPN_Service.Tests.ps1 (13 個測試)
+### 1. AutoVPN_Service.Tests.ps1 (21 個測試)
 
 #### 1.1 認證處理 (3 個測試)
 
@@ -87,27 +87,14 @@ $result.Credential.UserName | Should Be 'user1'
 
 ---
 
-#### 1.5 單一實例保護 (4 個測試) ⭐ **新增**
+#### 1.5 離線登入與重連保護（12 個測試）
 
-| 測試名稱 | 測試對象 | 預期行為 | 驗證方式 |
-|---------|---------|--------|--------|
-| **detects existing service instance via PID file** | PID 檔案檢查 | 服務啟動時檢查 PID 檔案是否存在 | 驗證 PID 檔案建立和讀取 |
-| **removes stale PID file when process no longer exists** | 過期 PID 清理 | 過期的 PID 檔案被自動移除 | 驗證檔案被刪除 |
-| **OpenConnect cleanup removes all existing processes before new connection** | OpenConnect 進程清理 | 新連線前清除所有既有的 OpenConnect 進程 | 驗證程式碼中的清理模式存在 |
-| **verifies both service and OpenConnect single-instance layers exist** | 雙層保護驗證 | 服務層和連線層都實現了單一實例保護 | 驗證兩層保護的程式碼模式 |
+測試會用 `Add-Type` 在 Pester 的暫存目錄編譯本機接收程式。它只讀取假密碼的位元組並輸出預設的測試訊息，不會連線 VPN。服務測試會模擬程序查詢、日誌寫入和狀態視窗。
 
-**目的**：確保系統只有一個服務進程和一個 VPN 連線
-
-```powershell
-# 測試範例
-$pidFile = Join-Path $TestDrive 'test.pid'
-99999 | Out-File -FilePath $pidFile -Force
-Test-Path $pidFile | Should Be $true
-
-# 驗證清理邏輯存在
-$scriptContent | Should Match 'Get-Process.*openconnect.*-ErrorAction SilentlyContinue'
-$scriptContent | Should Match 'Stop-Process.*-Force'
-```
+- 驗證 UTF-8 無 BOM、單行輸入、啟動成功與失敗後還原編碼。
+- 模擬超過三秒才收到 HTTP 512、無法確認成功、啟動逾時，以及隧道建立後收到驗證錯誤。
+- 檢查穩定連線才允許重連、短暫連線立即結束時停止，以及已有 OpenConnect 時不重複啟動。
+- 檢查初次失敗只啟動一次、重連失敗不再啟動，並確認移除 PID 檔。
 
 ---
 
@@ -132,24 +119,11 @@ Show-VpnStatus -ProcessName 'openconnect'
 
 ---
 
-### 3. Set_VPN_Credential.Tests.ps1 (3 個測試)
+### 3. Set_VPN_Credential.Tests.ps1（3 個測試）
 
-#### 測試清單
-
-| 測試名稱 | 測試對象 | 預期行為 | 驗證方式 |
-|---------|---------|--------|--------|
-| **exists and has Test-VpnCredential function defined** | 腳本結構 | 腳本存在並定義了 `Test-VpnCredential` 函式 | 檔案存在性和程式碼模式匹配 |
-| **exists and has Invoke-CredentialSetupLoop function defined** | 腳本結構 | 腳本存在並定義了 `Invoke-CredentialSetupLoop` 函式 | 程式碼模式匹配 |
-| **contains credential validation logic** | 腳本邏輯 | 包含認證驗證邏輯和 CLIXML 匯出 | 程式碼模式匹配 |
-
-**目的**：驗證認證設定腳本的結構完整性
-
-```powershell
-# 測試範例
-$content = Get-Content $scriptPath -Raw
-$content | Should Match 'function Test-VpnCredential'
-$content | Should Match 'Export-Clixml'
-```
+- 在暫存目錄加密儲存假密碼並確認能讀回。
+- 確認格式錯誤的帳號不會寫入檔案。
+- 檢查設定流程不含線上驗證或重試迴圈。
 
 ---
 
@@ -198,89 +172,17 @@ SecureStringToPlainText $secure | Should Be 'p@ssw0rd'
 
 ## 測試執行
 
-### 執行全部測試
+從專案根目錄使用 Windows PowerShell 5.1 和 Pester 3.4.0 執行。測試僅使用本機替身，無須實際帳密或 VPN 連線。
 
 ```powershell
-cd d:\Program Files\AutoVPN
-Invoke-Pester -Path "test\"
+Import-Module Pester -RequiredVersion 3.4.0
+Invoke-Pester -Script ./test
+
+# 只執行登入安全測試
+Invoke-Pester -Script ./test/AutoVPN_Service.Tests.ps1 -TestName 'AutoVPN_Service offline login safety'
 ```
 
-### 執行特定測試檔案
-
-```powershell
-# 執行 AutoVPN_Service 測試
-Invoke-Pester -Path "test\AutoVPN_Service.Tests.ps1"
-
-# 執行 VPN 狀態測試
-Invoke-Pester -Path "test\Check_VPN_Status.Tests.ps1"
-
-# 執行認證設定測試
-Invoke-Pester -Path "test\Set_VPN_Credential.Tests.ps1"
-```
-
-### 執行特定測試
-
-```powershell
-# 執行特定測試區塊
-Invoke-Pester -Path "test\AutoVPN_Service.Tests.ps1" -TestName "AutoVPN_Service single instance protection"
-
-# 執行特定測試
-Invoke-Pester -Path "test\AutoVPN_Service.Tests.ps1" -TestName "*detects existing service instance*"
-```
-
----
-
-## 測試覆蓋分析
-
-### 覆蓋的功能層面
-
-| 層面 | 測試數量 | 覆蓋狀態 |
-|------|--------|--------|
-| **認證管理** | 6 | ✅ 完整 |
-| **進程管理** | 7 | ✅ 完整 |
-| **VPN 狀態查詢** | 2 | ✅ 完整 |
-| **工作上下文** | 2 | ✅ 完整 |
-| **日誌記錄** | 2 | ✅ 完整 |
-| **單一實例保護** | 4 | ✅ 完整 |
-| **加密/解密** | 1 | ✅ 完整 |
-| **總計** | 22 | ✅ 完整覆蓋 |
-
-### 測試策略
-
-1. **單元測試**：測試個別函式的正確性
-2. **集成測試**：驗證多個元件之間的協作
-3. **結構驗證**：確保必要的函式和邏輯存在
-4. **Mock 測試**：使用 Mock 物件隔離外部依賴
-5. **邊界測試**：驗證異常情況的處理（如檔案不存在、損壞的資料）
-
----
-
-## 關鍵測試亮點
-
-### 🔒 單一實例保護（4 個測試）
-
-確保系統始終只有一個服務進程和一個 VPN 連線：
-
-- **服務層保護**：啟動時檢查 PID 檔案，防止重複啟動
-- **連線層保護**：每次連線前清除既有進程，確保乾淨環境
-- **雙層驗證**：同時驗證兩層保護機制的存在
-
-### 🔐 認證管理（6 個測試）
-
-確保認證的安全加載和驗證：
-
-- 無效檔案的容錯處理
-- 多個認證候選的優先順序
-- 認證資料的完整性驗證
-
-### 📊 多進程處理（2 個測試）
-
-確保 VPN 狀態查詢能正確處理多個 OpenConnect 進程：
-
-- 單進程和多進程狀態顯示
-- 正確的進程訊息解析
-
----
+測試通過代表本機輸入與重連條件符合預期。測試沒有驗證伺服器是否接受帳密，也未涵蓋所有版本的 OpenConnect 輸出格式。
 
 ## 測試維護指南
 
@@ -306,16 +208,6 @@ Invoke-Pester -Path "test\AutoVPN_Service.Tests.ps1" -TestName "*detects existin
 2. 驗證 PowerShell 執行原則設定為 `Bypass`
 3. 確保沒有正在執行的 VPN 進程影響測試
 4. 檢查 `$TestDrive` 的寫入權限
-
----
-
-## 測試統計
-
-- **總測試數**：22
-- **通過率**：100%
-- **平均執行時間**：~1.6 秒
-- **覆蓋的函式**：15+
-- **最後更新**：2025-12-11
 
 ---
 

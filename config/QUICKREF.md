@@ -160,7 +160,7 @@ Test-Path "C:\Program Files\OpenConnect-GUI\openconnect.exe"
 **步驟**:
 1. 執行 `Test-VpnConfig` 驗證配置
 2. 檢查 `vpn_history.log` 日誌檔案以查看詳細錯誤
-3. 執行 `Set_VPN_Credential.ps1` 重新驗證認證
+3. 若需修正帳密，執行 `Set_VPN_Credential.bat` 只會更新本機憑證。請勿反覆登入，失敗三次可能鎖 IP。
 
 ## 支援的 VPN 協議
 

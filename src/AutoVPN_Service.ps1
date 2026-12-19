@@ -56,7 +56,7 @@ $LogFile = Get-VpnConfig -ConfigKey 'LogFile' -RootDir $RootDir
 $Protocol = Get-VpnConfig -ConfigKey 'VpnProtocol' -RootDir $RootDir
 
 # Validate configuration
-if (-not (Test-VpnConfig)) {
+if ($MyInvocation.InvocationName -ne '.' -and -not (Test-VpnConfig)) {
     exit 1
 }
 
@@ -127,7 +127,7 @@ function Set-WorkingContext {
         [string] $WorkingDirectory = $WorkDir
     )
 
-    $PID | Out-File -FilePath $PidPath -Force
+    $PID | Out-File -FilePath $PidPath -Force -ErrorAction Stop
     Set-Location $WorkingDirectory
 }
 
@@ -139,7 +139,7 @@ function Show-StatusWindow {
     }
 }
 
-# --- OpenConnect operations ---
+# Framework 4.x creates the stdin writer during Start(), including any BOM.
 function Start-OpenConnect {
     param(
         [string] $Executable,
@@ -148,253 +148,194 @@ function Start-OpenConnect {
         [string] $Protocol = 'gp'
     )
 
-    $ocArgs = @(
-        "--protocol=$Protocol",
-        "--user=$Username",
-        '--passwd-on-stdin',
-        $TargetServer
-    )
+    if ([string]::IsNullOrWhiteSpace($Username) -or $Username -match '[\s"\x00]') {
+        throw 'Invalid VPN username.'
+    }
 
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $Executable
-    $psi.Arguments = ($ocArgs -join ' ')
+    $psi.Arguments = "--protocol=$Protocol --user=$Username --passwd-on-stdin --non-inter $TargetServer"
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
 
-    $proc = New-Object System.Diagnostics.Process
+    $proc = [System.Diagnostics.Process]::new()
     $proc.StartInfo = $psi
-
-    [PSCustomObject]@{
-        Process = $proc
-        Started = $proc.Start()
-    }
-}
-
-function Register-OpenConnectOutputLogging {
-    param(
-        [Parameter(Mandatory = $true)]
-        [System.Diagnostics.Process] $Process
-    )
-
-    $stdoutHandler = [System.Diagnostics.DataReceivedEventHandler]{
-        param($eventSource, $eventArgs)
-
-        if (-not [string]::IsNullOrWhiteSpace($eventArgs.Data)) {
-            Write-Log ("[openconnect][stdout] {0}" -f $eventArgs.Data)
-        }
-    }
-
-    $stderrHandler = [System.Diagnostics.DataReceivedEventHandler]{
-        param($eventSource, $eventArgs)
-
-        if (-not [string]::IsNullOrWhiteSpace($eventArgs.Data)) {
-            Write-Log ("[openconnect][stderr] {0}" -f $eventArgs.Data)
-        }
-    }
-
-    $Process.add_OutputDataReceived($stdoutHandler)
-    $Process.add_ErrorDataReceived($stderrHandler)
-
-    $Process.BeginOutputReadLine()
-    $Process.BeginErrorReadLine()
-
-    return [PSCustomObject]@{
-        StdOutHandler = $stdoutHandler
-        StdErrHandler = $stderrHandler
-    }
-}
-
-function Unregister-OpenConnectOutputLogging {
-    param(
-        [Parameter(Mandatory = $true)]
-        [System.Diagnostics.Process] $Process,
-
-        [Parameter(Mandatory = $true)]
-        [psobject] $Handlers
-    )
-
+    $encoding = [System.Text.UTF8Encoding]::new($false, $true)
+    $started = $false
     try {
-        if ($Handlers.StdOutHandler) {
-            $Process.remove_OutputDataReceived($Handlers.StdOutHandler)
+        if ($psi.PSObject.Properties['StandardInputEncoding']) {
+            $psi.StandardInputEncoding = $encoding
+            $started = $proc.Start()
+        } else {
+            $original = [Console]::InputEncoding
+            try {
+                [Console]::InputEncoding = $encoding
+                $started = $proc.Start()
+            } finally {
+                [Console]::InputEncoding = $original
+            }
         }
-
-        if ($Handlers.StdErrHandler) {
-            $Process.remove_ErrorDataReceived($Handlers.StdErrHandler)
+        if (-not $started -or $proc.StandardInput.Encoding.CodePage -ne 65001 -or
+            $proc.StandardInput.Encoding.GetPreamble().Length -ne 0) {
+            throw 'Cannot start OpenConnect with BOM-free stdin.'
         }
+        [PSCustomObject]@{ Process = $proc; Started = $started }
     } catch {
-        Write-Log ("Failed to detach OpenConnect log handlers: {0}" -f $_)
+        if ($started -and -not $proc.HasExited) { $proc.Kill() }
+        $proc.Dispose()
+        throw
     }
 }
 
 function Send-PasswordToProcess {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-        'PSAvoidUsingPlainTextForPassword',
-        '',
-        Justification = 'OpenConnect requires a plaintext password on stdin. The password remains encrypted at rest and is converted only for the final handoff to the child process.'
-    )]
     param(
         [System.Diagnostics.Process] $Process,
-        [string] $Password
+        [System.Security.SecureString] $Password
     )
 
-    try {
-        $Process.StandardInput.WriteLine($Password)
-        $Process.StandardInput.Flush()
-        $Process.StandardInput.Close()
-    } catch {
-        Write-Log ("Failed to write password to OpenConnect stdin: {0}" -f $_)
+    $value = SecureStringToPlainText $Password
+    if (-not $value -or $value -match '[\r\n\x00]') {
+        throw 'A single non-empty password line is required.'
     }
+    $Process.StandardInput.WriteLine($value)
+    $Process.StandardInput.Close()
 }
 
-function Invoke-ImmediateExit {
+function Wait-VpnSession {
     param(
         [System.Diagnostics.Process] $Process,
-        [string] $PidPath,
-        [string] $StatusScript
+        [string] $StatusScript,
+        [int] $TimeoutSeconds = 60,
+        [int] $StableSeconds = 30
     )
 
-    Write-Log ("Authentication/login failed: OpenConnect exited immediately (ExitCode: {0})" -f $Process.ExitCode)
-    Show-StatusWindow -StatusScript $StatusScript
-
-    try {
-        if (Test-Path $PidPath) {
-            Remove-Item $PidPath -ErrorAction SilentlyContinue
-            Write-Log ("Removed PID file: {0}" -f $PidPath)
+    # Drain both pipes on the PowerShell thread. Event delegates run without
+    # a PowerShell runspace. Never persist raw output (cookies or credentials).
+    $readers = @($Process.StandardOutput, $Process.StandardError)
+    $pending = @($readers[0].ReadLineAsync(), $readers[1].ReadLineAsync())
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $connected = $false
+    $authFailure = @(
+        'auth-failed', 'authentication failed', 'failed to complete authentication',
+        'invalid username or password', 'login failed', '(?:HTTP/\S+\s+|Unexpected )512\b',
+        'user input required in non-interactive mode'
+    ) -join '|'
+    while ($pending[0] -or $pending[1] -or -not $Process.HasExited) {
+        if (-not $connected -and $timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+            Write-Log 'Tunnel setup timed out. No retry.'
+            return $false
         }
-    } catch {
-        Write-Log ("Failed to remove PID file: {0}" -f $_)
+        $progress = $false
+        for ($i = 0; $i -lt $readers.Count; $i++) {
+            if (-not $pending[$i] -or -not $pending[$i].IsCompleted) { continue }
+            $progress = $true
+            $line = $pending[$i].GetAwaiter().GetResult()
+            if ($null -eq $line) {
+                $pending[$i] = $null
+                continue
+            }
+            $pending[$i] = $readers[$i].ReadLineAsync()
+            if ($line -match $authFailure) {
+                Write-Log 'Authentication failed or additional input required. No retry.'
+                return $false
+            }
+            if (-not $connected -and $line -match '^Configured as [0-9a-f:.]+.*?, with SSL') {
+                $connected = $true
+                $timer.Restart()
+                Write-Log 'VPN tunnel established.'
+                Show-StatusWindow -StatusScript $StatusScript
+            }
+        }
+        if (-not $progress) { Start-Sleep -Milliseconds 100 }
     }
-
-    Write-Log "Service exiting due to authentication/login failure."
-    exit 1
+    Write-Log ("OpenConnect exited (code {0})." -f $Process.ExitCode)
+    # A repeatedly crashing client must not create a rapid re-login loop.
+    return ($connected -and $timer.Elapsed.TotalSeconds -ge $StableSeconds)
 }
 
 function Monitor-OpenConnect {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-        'PSAvoidUsingPlainTextForPassword',
-        '',
-        Justification = 'The password remains encrypted at rest and is converted only for the final handoff to the child process.'
-    )]
     param(
         [string] $Executable,
-        [string] $Username,
-        [string] $Password,
+        [pscredential] $Credential,
         [string] $TargetServer,
         [string] $StatusScript,
-        [string] $PidPath,
         [string] $Protocol = 'gp'
     )
 
-    Write-Log "Attempting to connect to $TargetServer ..."
-
-    # Clean up any existing OpenConnect processes to ensure single instance
-    $existingProcesses = @(Get-Process 'openconnect' -ErrorAction SilentlyContinue)
-    if ($existingProcesses.Count -gt 0) {
-        Write-Log ("Cleaning up {0} existing OpenConnect process(es) before new connection" -f $existingProcesses.Count)
-        foreach ($p in $existingProcesses) {
-            try {
-                Stop-Process -Id $p.Id -Force -ErrorAction Stop
-            } catch {
-                Write-Log ("Failed to stop existing process (PID {0}): {1}" -f $p.Id, $_)
-            }
-        }
-        Start-Sleep -Seconds 2  # Give time for processes to fully terminate
+    if (Get-Process -Name openconnect -ErrorAction SilentlyContinue) {
+        Write-Log 'OpenConnect is already running. Skipping login.'
+        return $false
     }
 
+    $proc = $null
     try {
-        $startResult = Start-OpenConnect -Executable $Executable -Username $Username -TargetServer $TargetServer -Protocol $Protocol
-        if (-not $startResult.Started) {
-            Write-Log "Failed to start OpenConnect process."
-            return
-        }
-
-        $proc = $startResult.Process
-        Write-Log ("Started OpenConnect (PID: {0})" -f $proc.Id)
-        $logHandlers = Register-OpenConnectOutputLogging -Process $proc
-
-        Send-PasswordToProcess -Process $proc -Password $Password
-
-        Start-Sleep -Seconds 3
-        if (-not $proc.HasExited) {
-            Write-Log ("Connected: OpenConnect running (PID: {0})" -f $proc.Id)
-            Show-StatusWindow -StatusScript $StatusScript
-        } else {
-            Invoke-ImmediateExit -Process $proc -PidPath $PidPath -StatusScript $StatusScript
-        }
-
-        $proc.WaitForExit()
-        Write-Log ("Warning: OpenConnect process ended (ExitCode: {0}). Connection lost or tunnel closed." -f $proc.ExitCode)
-        Write-Host "VPN Connection Lost - Attempting to reconnect..." -ForegroundColor Yellow
-        
-        # Clean up any remaining OpenConnect processes before retry
-        $orphanedProcesses = @(Get-Process 'openconnect' -ErrorAction SilentlyContinue)
-        if ($orphanedProcesses.Count -gt 0) {
-            Write-Log ("Cleaning up {0} orphaned OpenConnect process(es)" -f $orphanedProcesses.Count)
-            foreach ($p in $orphanedProcesses) {
-                try {
-                    Stop-Process -Id $p.Id -Force -ErrorAction Stop
-                } catch {
-                    Write-Log ("Failed to stop orphaned process (PID {0}): {1}" -f $p.Id, $_)
-                }
+        Write-Log "Attempting to connect to $TargetServer ..."
+        $proc = (Start-OpenConnect -Executable $Executable -Username $Credential.UserName -TargetServer $TargetServer -Protocol $Protocol).Process
+        Send-PasswordToProcess -Process $proc -Password $Credential.Password
+        return Wait-VpnSession -Process $proc -StatusScript $StatusScript
+    } catch {
+        Write-Log ("VPN session error ({0}). No retry." -f $_.Exception.GetType().Name)
+        return $false
+    } finally {
+        if ($proc) {
+            try {
+                if (-not $proc.HasExited) { $proc.Kill() }
+            } finally {
+                $proc.Dispose()
             }
-        }
-    }
-    catch {
-        Write-Log ("Exception while starting OpenConnect: {0}" -f $_)
-    }
-    finally {
-        if ($proc -and $logHandlers) {
-            Unregister-OpenConnectOutputLogging -Process $proc -Handlers $logHandlers
         }
     }
 }
 
 function Start-VpnService {
-    $SetCredScript = Join-Path $ScriptRoot 'Set_VPN_Credential.ps1'
-    $StatusScript = Join-Path $ScriptRoot 'Check_VPN_Status.ps1'
+    # Acquire before checking the PID file so simultaneous launches cannot race.
+    $lock = [System.Threading.Mutex]::new($false, 'Local\NTUT_AutoConnectVPN')
+    $ownsLock = $false
+    $ownsPid = $false
+    try {
+        try { $ownsLock = $lock.WaitOne(0) }
+        catch [System.Threading.AbandonedMutexException] { $ownsLock = $true }
+        if (-not $ownsLock) { return }
 
-    # Check if service is already running
-    if (Test-Path $PidFile) {
-        $ExistingPid = Get-Content $PidFile -ErrorAction SilentlyContinue
-        if ($ExistingPid -and (Get-Process -Id $ExistingPid -ErrorAction SilentlyContinue)) {
-            Write-Log "VPN monitor service is already running (PID: $ExistingPid)"
-            Write-Host "VPN monitor service is already running (PID: $ExistingPid). Exiting." -ForegroundColor Yellow
-            exit 0
-        } else {
-            Write-Log "Stale PID file found (PID: $ExistingPid). Cleaning up."
-            Remove-Item $PidFile -ErrorAction SilentlyContinue
+        if (Test-Path $PidFile) {
+            $existingPid = Get-Content $PidFile -ErrorAction SilentlyContinue
+            if ($existingPid -and (Get-Process -Id $existingPid -ErrorAction SilentlyContinue)) {
+                Write-Log 'VPN monitor service is already running.'
+                return
+            }
         }
-    }
+        Set-WorkingContext -PidPath $PidFile -WorkingDirectory $WorkDir
+        $ownsPid = $true
+        Write-Log "=== VPN monitor started (Service PID: $PID) ==="
 
-    Set-WorkingContext -PidPath $PidFile -WorkingDirectory $WorkDir
-    Write-Log "=== VPN monitor started (Service PID: $PID) ==="
-    Write-Host "VPN Monitor Service Started" -ForegroundColor Green
-    Write-Host "Note: VPN connections may be interrupted every 4 hours by the server." -ForegroundColor Yellow
-    Write-Host "      The service will automatically reconnect within 5 seconds." -ForegroundColor Yellow
-    Write-Host ""
+        $credPath = Get-VpnConfig -ConfigKey 'CredentialFile' -RootDir $RootDir
+        $setup = Join-Path $ScriptRoot 'Set_VPN_Credential.ps1'
+        $data = Get-CredentialData -Candidates @($credPath) -SetupScript $setup
+        if (-not $data) {
+            Write-Log 'No valid saved credential. Stopping.'
+            return
+        }
 
-    $CredCandidates = @((Join-Path $ScriptRoot 'vpn_cred.xml'), (Join-Path $WorkDir 'vpn_cred.xml'))
-    $CredData = Get-CredentialData -Candidates $CredCandidates -SetupScript $SetCredScript
-
-    if (-not $CredData) {
-        Write-Host "Credential setup did not complete successfully. Service will exit." -ForegroundColor Yellow
-        exit
-    }
-
-    $credential = $CredData.Credential
-    $User = $credential.UserName
-    $Password = SecureStringToPlainText $credential.Password
-
-    $ReconnectDelay = Get-VpnConfig -ConfigKey 'ReconnectDelay' -RootDir $RootDir
-
-    while ($true) {
-        Monitor-OpenConnect -Executable $OpenConnectExe -Username $User -Password $Password -TargetServer $Server -StatusScript $StatusScript -PidPath $PidFile -Protocol $Protocol
-        Write-Log "Will retry connection in $ReconnectDelay seconds..."
-        Write-Host "Reconnecting in $ReconnectDelay seconds..." -ForegroundColor Cyan
-        Start-Sleep -Seconds $ReconnectDelay
+        $session = @{
+            Executable = $OpenConnectExe
+            Credential = $data.Credential
+            TargetServer = $Server
+            StatusScript = Join-Path $ScriptRoot 'Check_VPN_Status.ps1'
+            Protocol = $Protocol
+        }
+        $delay = Get-VpnConfig -ConfigKey 'ReconnectDelay' -RootDir $RootDir
+        while (Monitor-OpenConnect @session) {
+            Write-Log "Established tunnel ended. Reconnecting in $delay seconds."
+            Start-Sleep -Seconds $delay
+        }
+        Write-Log 'VPN stopped. Check credentials before restarting manually.'
+    } finally {
+        if ($ownsPid) { Remove-Item -LiteralPath $PidFile -ErrorAction SilentlyContinue }
+        if ($ownsLock) { $lock.ReleaseMutex() }
+        $lock.Dispose()
     }
 }
 

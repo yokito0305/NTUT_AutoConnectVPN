@@ -1,129 +1,23 @@
-# Interactive credential setup for VPN
-# Run this script in a visible PowerShell window (double-click the .bat wrapper)
+# Credential setup is local only. The service is the sole login entry point.
+$RootDir = Split-Path -Parent $PSScriptRoot
+. (Join-Path $RootDir 'config\config.ps1')
 
-# --- Load shared library ---
-$ScriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
-$RootDir = (Resolve-Path (Join-Path $ScriptRoot '..')).ProviderPath
-
-# Load configuration
-$ConfigPath = Join-Path $RootDir 'config\config.ps1'
-if (Test-Path $ConfigPath) {
-    . $ConfigPath
-} else {
-    Write-Host "Error: configuration file not found at $ConfigPath"
-    exit 1
-}
-
-# Load library
-$LibPath = Join-Path $ScriptRoot 'lib\vpn_common.ps1'
-if (Test-Path $LibPath) { . $LibPath }
-
-# Get configuration values
-$OpenConnectExe = Get-VpnConfig -ConfigKey 'OpenConnectExe' -RootDir $RootDir
-$Server = Get-VpnConfig -ConfigKey 'VpnServer' -RootDir $RootDir
-$Protocol = Get-VpnConfig -ConfigKey 'VpnProtocol' -RootDir $RootDir
-$CredFile = Get-VpnConfig -ConfigKey 'CredentialFile' -RootDir $RootDir
-$LogFile = Get-VpnConfig -ConfigKey 'LogFile' -RootDir $RootDir
-$env:LOGFILE = $LogFile
-
-function Test-VpnCredential {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-        'PSAvoidUsingPlainTextForPassword',
-        '',
-        Justification = 'Credential validation must pass a plaintext password to openconnect via stdin. The password is later converted to SecureString before being persisted.'
-    )]
+function Save-VpnCredential {
     param(
-        [Parameter(Mandatory = $true)] [string] $User,
-        [Parameter(Mandatory = $true)] [string] $Password,
-        [Parameter(Mandatory = $true)] [string] $Executable,
-        [Parameter(Mandatory = $true)] [string] $Server,
-        [string] $Protocol = 'gp',
-        [int] $TimeoutSeconds = 20
+        [Parameter(Mandatory)] [pscredential] $Credential,
+        [Parameter(Mandatory)] [string] $Path
     )
 
-    if (-not (Test-Path $Executable)) {
-        Write-Host "OpenConnect executable not found at $Executable" -ForegroundColor Red
-        return $false
+    if ($Credential.UserName -match '[\s"\x00]' -or $Credential.Password.Length -eq 0) {
+        throw 'Invalid username or empty password.'
     }
-
-    $ocArgs = @(
-        "--protocol=$Protocol",
-        "--user=$User",
-        '--passwd-on-stdin',
-        '--authenticate',
-        '--quiet',
-        $Server
-    )
-
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $Executable
-    $psi.Arguments = ($ocArgs -join ' ')
-    $psi.RedirectStandardInput = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-
-    $proc = New-Object System.Diagnostics.Process
-    $proc.StartInfo = $psi
-    $null = $proc.Start()
-    $proc.StandardInput.WriteLine($Password)
-    $proc.StandardInput.Flush()
-    $proc.StandardInput.Close()
-
-    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
-        try { $proc.Kill() } catch { }
-        Write-Host "登入驗證逾時，請重新嘗試。" -ForegroundColor Red
-        return $false
-    }
-
-    if ($proc.ExitCode -eq 0) {
-        return $true
-    }
-
-    $errorOutput = $proc.StandardError.ReadToEnd()
-    if ($errorOutput) {
-        Write-Host $errorOutput.Trim()
-    }
-
-    return $false
-}
-
-function Invoke-CredentialSetupLoop {
-    Write-Host "VPN Credential Setup"
-
-    while ($true) {
-        $User = Read-Host "Enter VPN username"
-        $PlainPassword = Read-Host "Enter VPN password"
-
-        Write-Host "驗證中，請稍候 ..." -ForegroundColor Cyan
-        $isValid = Test-VpnCredential -User $User -Password $PlainPassword -Executable $OpenConnectExe -Server $Server -Protocol $Protocol
-
-        if (-not $isValid) {
-            Write-Host "登入失敗，請重新輸入帳號與密碼。" -ForegroundColor Red
-            if (Get-Command Write-Log -ErrorAction SilentlyContinue) { Write-Log ("Credential validation failed for user {0}" -f $User) }
-            continue
-        }
-
-        # Convert plaintext password to SecureString and create credential
-        $SecurePassword = ConvertTo-SecureString -String $PlainPassword -AsPlainText -Force
-        $cred = New-Object System.Management.Automation.PSCredential ($User, $SecurePassword)
-        try {
-            $cred | Export-Clixml -Path $CredFile
-            Write-Host "Credential saved to $CredFile"
-            if (Get-Command Write-Log -ErrorAction SilentlyContinue) { Write-Log ("Saved credential for user {0} to {1}" -f $User, $CredFile) }
-            break
-        } catch {
-            Write-Host "Failed to save credential: $_" -ForegroundColor Red
-            if (Get-Command Write-Log -ErrorAction SilentlyContinue) { Write-Log ("Failed to save credential: {0}" -f $_) }
-        }
-    }
-
-    Write-Host "Setup complete. You can now run Start_VPN.bat to start the service (hidden)."
-    Start-Sleep -Seconds 2
+    $Credential | Export-Clixml -LiteralPath $Path -ErrorAction Stop
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    Invoke-CredentialSetupLoop
+    $user = (Read-Host 'Enter VPN username').Trim()
+    $password = Read-Host 'Enter VPN password' -AsSecureString
+    $path = Get-VpnConfig -ConfigKey 'CredentialFile' -RootDir $RootDir
+    Save-VpnCredential -Credential ([pscredential]::new($user, $password)) -Path $path
+    Write-Host 'Credential saved locally. No online validation was performed.'
 }
-

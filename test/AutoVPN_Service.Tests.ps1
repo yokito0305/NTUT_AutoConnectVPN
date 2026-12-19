@@ -29,6 +29,7 @@ Describe 'AutoVPN_Service credential handling' {
     }
 
     It 'returns null when credential file is corrupted or invalid type' {
+        Mock Write-Log {}
         $corruptPath = Join-Path $TestDrive 'corrupt.xml'
         'invalid xml content' | Out-File $corruptPath
 
@@ -40,6 +41,7 @@ Describe 'AutoVPN_Service credential handling' {
 
 Describe 'AutoVPN_Service working context' {
     It 'writes PID to specified file' {
+        $originalLocation = Get-Location
         $testPidFile = Join-Path $TestDrive 'test.pid'
 
         Set-WorkingContext -PidPath $testPidFile -WorkingDirectory $TestDrive
@@ -47,6 +49,7 @@ Describe 'AutoVPN_Service working context' {
         Test-Path $testPidFile | Should Be $true
         $content = Get-Content $testPidFile
         $content | Should Be $PID
+        Set-Location $originalLocation
     }
 
     It 'changes working directory to specified path' {
@@ -128,47 +131,157 @@ Describe 'AutoVPN_Service Get-CredentialData' {
     }
 }
 
-Describe 'AutoVPN_Service single instance protection' {
-    It 'detects existing service instance via PID file' {
-        $pidFile = Join-Path $TestDrive 'test.pid'
-        $testPid = 99999
-        $testPid | Out-File -FilePath $pidFile -Force
+Describe 'AutoVPN_Service offline login safety' {
+    # A local byte sink, never the actual VPN executable. No network APIs.
+    $stub = Join-Path $TestDrive 'stdin-probe.exe'
+    Add-Type -OutputAssembly $stub -OutputType ConsoleApplication -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading;
+class StdinProbe {
+    static void Main(string[] args) {
+        var data = new MemoryStream();
+        Console.OpenStandardInput().CopyTo(data);
+        Console.WriteLine(BitConverter.ToString(data.ToArray()));
+        switch (args[args.Length - 1]) {
+            case "late.invalid":
+                Thread.Sleep(3200);
+                Console.Error.WriteLine("Unexpected 512 result from server");
+                break;
+            case "connected.invalid":
+            case "rejected.invalid":
+                Console.Error.WriteLine("Configured as 192.0.2.1, with SSL connected");
+                if (args[args.Length - 1] == "rejected.invalid")
+                    Console.Error.WriteLine("Failed to complete authentication");
+                break;
+            case "timeout.invalid":
+                Thread.Sleep(10000);
+                break;
+        }
+    }
+}
+'@
+    $secret = ConvertTo-SecureString 'Az9!&$' -AsPlainText -Force
+    $dummy = [pscredential]::new('dummy', $secret)
 
-        # Verify PID file was created
-        Test-Path $pidFile | Should Be $true
-        $savedPid = Get-Content $pidFile
-        $savedPid | Should Be $testPid
+    BeforeEach {
+        Mock Write-Log {}
+        Mock Show-StatusWindow {}
+        Mock Get-Process { @() }
     }
 
-    It 'removes stale PID file when process no longer exists' {
-        $pidFile = Join-Path $TestDrive 'stale.pid'
-        $stalePid = 1  # System process, but we'll simulate cleanup logic
-        $stalePid | Out-File -FilePath $pidFile -Force
-
-        # Simulate cleanup of stale PID file
-        Remove-Item $pidFile -ErrorAction SilentlyContinue
-        
-        Test-Path $pidFile | Should Be $false
+    It 'writes one UTF-8 line without a BOM and restores the original console encoding' {
+        $old = [Console]::InputEncoding
+        try {
+            [Console]::InputEncoding = [Text.Encoding]::UTF8
+            $p = (Start-OpenConnect $stub dummy offline.invalid).Process
+            [Console]::InputEncoding.GetPreamble().Length | Should Be 3
+            Send-PasswordToProcess $p $secret
+            $p.WaitForExit(3000) | Should Be $true
+            $p.StandardOutput.ReadLine() | Should Be '41-7A-39-21-26-24-0D-0A'
+        } finally {
+            [Console]::InputEncoding = $old
+            if ($p) { $p.Dispose() }
+        }
     }
 
-    It 'OpenConnect cleanup removes all existing processes before new connection' {
-        # This test verifies the cleanup logic exists in Monitor-OpenConnect
-        # by checking that the function contains the cleanup code pattern
-        $scriptContent = Get-Content -Path $autoScript -Raw
-        
-        $scriptContent | Should Match 'Get-Process.*openconnect.*-ErrorAction SilentlyContinue'
-        $scriptContent | Should Match 'Stop-Process.*-Force'
-        $scriptContent | Should Match 'Start-Sleep.*-Seconds 2'
+    It 'restores encoding when the child cannot start' {
+        $before = [Console]::InputEncoding
+        { Start-OpenConnect (Join-Path $TestDrive 'missing.exe') dummy offline.invalid } | Should Throw
+        [Console]::InputEncoding.CodePage | Should Be $before.CodePage
+        [Console]::InputEncoding.GetPreamble().Length | Should Be $before.GetPreamble().Length
     }
 
-    It 'verifies both service and OpenConnect single-instance layers exist' {
-        $scriptContent = Get-Content -Path $autoScript -Raw
-        
-        # Service layer: PID file check in Start-VpnService
-        $scriptContent | Should Match 'Test-Path \$PidFile'
-        $scriptContent | Should Match 'Get-Process.*-Id \$ExistingPid'
-        
-        # OpenConnect layer: Cleanup in Monitor-OpenConnect
-        $scriptContent | Should Match 'Cleaning up.*existing OpenConnect process'
+    It 'rejects additional password lines' {
+        $multiple = ConvertTo-SecureString ("one" + [char]10 + "two") -AsPlainText -Force
+        $p = (Start-OpenConnect $stub dummy offline.invalid).Process
+        try {
+            { Send-PasswordToProcess $p $multiple } | Should Throw
+            $p.StandardInput.Close()
+            $p.StandardOutput.ReadLine() | Should Be ''
+        } finally { $p.Dispose() }
+    }
+
+    It 'does not infer success from three seconds of process lifetime' {
+        Monitor-OpenConnect $stub $dummy late.invalid '' | Should Be $false
+        Assert-MockCalled Show-StatusWindow -Times 0 -Exactly -Scope It
+        Assert-MockCalled Write-Log -ParameterFilter { $Message -match 'Authentication failed' } -Times 1 -Scope It
+    }
+
+    It 'never retries an unknown exit even with exit code zero' {
+        Monitor-OpenConnect $stub $dummy unknown.invalid '' | Should Be $false
+    }
+
+    It 'accepts a confirmed tunnel after the stability window' {
+        $p = (Start-OpenConnect $stub dummy connected.invalid).Process
+        try {
+            Send-PasswordToProcess $p $secret
+            Wait-VpnSession $p '' -StableSeconds 0 | Should Be $true
+        } finally { $p.Dispose() }
+        Assert-MockCalled Show-StatusWindow -Times 1 -Exactly -Scope It
+    }
+
+    It 'does not relaunch a tunnel that immediately crashes' {
+        Monitor-OpenConnect $stub $dummy connected.invalid '' | Should Be $false
+    }
+
+    It 'treats authentication failure as terminal even after a connection marker' {
+        $p = (Start-OpenConnect $stub dummy rejected.invalid).Process
+        try {
+            Send-PasswordToProcess $p $secret
+            Wait-VpnSession $p '' -StableSeconds 0 | Should Be $false
+        } finally { $p.Dispose() }
+        Assert-MockCalled Write-Log -ParameterFilter { $Message -match 'Authentication failed' } -Times 1 -Scope It
+    }
+
+    It 'stops waiting when the initial login times out' {
+        $p = (Start-OpenConnect $stub dummy timeout.invalid).Process
+        try {
+            Send-PasswordToProcess $p $secret
+            Wait-VpnSession $p '' -TimeoutSeconds 1 | Should Be $false
+            Assert-MockCalled Write-Log -ParameterFilter { $Message -match 'timed out' } -Times 1 -Scope It
+        } finally {
+            if (-not $p.HasExited) { $p.Kill() }
+            $p.Dispose()
+        }
+    }
+
+    It 'does not start another process when OpenConnect is running' {
+        Mock Get-Process { 'running' }
+        Mock Start-OpenConnect { throw 'unexpected launch' }
+        Monitor-OpenConnect $stub $dummy offline.invalid '' | Should Be $false
+        Assert-MockCalled Start-OpenConnect -Times 0 -Exactly -Scope It
+    }
+
+    It 'stops the service after one unsuccessful login and removes the PID' {
+        $PidFile = Join-Path $TestDrive 'offline.pid'
+        $WorkDir = $TestDrive
+        $OpenConnectExe = $stub
+        $Server = 'offline.invalid'
+        Mock Get-CredentialData { @{ Credential = $dummy } }
+        Mock Monitor-OpenConnect { return $false }
+        Mock Start-Sleep { throw 'unexpected retry' }
+        Push-Location
+        try { Start-VpnService } finally { Pop-Location }
+        Assert-MockCalled Monitor-OpenConnect -Times 1 -Exactly -Scope It
+        Test-Path $PidFile | Should Be $false
+    }
+
+    It 'stops after the first failed reconnect following a stable session' {
+        $PidFile = Join-Path $TestDrive 'reconnect.pid'
+        $WorkDir = $TestDrive
+        $OpenConnectExe = $stub
+        $Server = 'offline.invalid'
+        $outcomes = [Collections.Queue]::new()
+        $outcomes.Enqueue($true)
+        $outcomes.Enqueue($false)
+        Mock Get-CredentialData { @{ Credential = $dummy } }
+        Mock Monitor-OpenConnect { $outcomes.Dequeue() }
+        Mock Start-Sleep {}
+        Push-Location
+        try { Start-VpnService } finally { Pop-Location }
+        Assert-MockCalled Monitor-OpenConnect -Times 2 -Exactly -Scope It
+        Assert-MockCalled Start-Sleep -Times 1 -Exactly -Scope It
+        Test-Path $PidFile | Should Be $false
     }
 }

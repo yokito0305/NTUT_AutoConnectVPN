@@ -90,7 +90,7 @@ $global:Config_VpnProtocol = "anyconnect"
 
 **預設值**: `5`
 
-**說明**: VPN 斷開後等待多少秒再嘗試重新連接。VPN 伺服器通常每 4 小時強制斷開一次，建議可設置為 10 秒以避免頻繁重試。
+**說明**：僅適用於已確認建立且維持至少 30 秒的連線。斷線後，服務會等待指定秒數再重連一次。若驗證失敗或 60 秒內未確認連線成功，服務會停止。
 
 **範例**:
 ```powershell
@@ -268,9 +268,9 @@ A: `Test-VpnConfig` 會返回 `$false`，服務啟動時會自動退出並顯示
 
 | 腳本 | 使用的配置項 | 目的 |
 |------|-----------|------|
-| `AutoVPN_Service.ps1` | OpenConnectExe, VpnServer, VpnProtocol, PidFile, LogFile, ReconnectDelay | 啟動和監控 VPN 連接 |
+| `AutoVPN_Service.ps1` | OpenConnectExe, VpnServer, VpnProtocol, CredentialFile, PidFile, LogFile, ReconnectDelay | 啟動和監控 VPN 連接 |
 | `Check_VPN_Status.ps1` | LogFile | 顯示 VPN 連接狀態 |
-| `Set_VPN_Credential.ps1` | OpenConnectExe, VpnServer, VpnProtocol, CredentialFile, LogFile | 驗證和儲存 VPN 認證 |
+| `Set_VPN_Credential.ps1` | CredentialFile | 只在本機儲存 VPN 認證 |
 | `Stop_VPN_Logic.ps1` | PidFile, LogFile | 停止 VPN 服務 |
 
 ## 版本歷史

@@ -46,7 +46,7 @@ function Ensure-Credential {
 function SecureStringToPlainText($secure) {
     if (-not $secure) { return '' }
     $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try { [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    try { [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 }
 
 # This file is intended for dot-sourcing (`. ./lib/vpn_common.ps1`).
