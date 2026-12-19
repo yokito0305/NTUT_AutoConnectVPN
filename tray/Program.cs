@@ -3,6 +3,8 @@ using System.ComponentModel;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -11,23 +13,54 @@ namespace AutoVPN
 {
     internal static class Program
     {
+        internal static string RemovalSignal(string root)
+        {
+            string normalized = Path.GetFullPath(root).TrimEnd('\\').ToUpperInvariant();
+            using (var hash = SHA256.Create())
+                return @"Local\NTUT_AutoVPN_Remove_" + BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(normalized)));
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            bool startup = Array.Exists(args, arg => String.Equals(arg, StartupShortcut.Argument, StringComparison.OrdinalIgnoreCase));
+            if (args.Length > 0 && args[0] == AdminPipe.Mode)
+            {
+                Environment.ExitCode = AdminHost.Run(args);
+                return;
+            }
+            bool startup = args.Length == 1 && String.Equals(args[0], StartupShortcut.Argument, StringComparison.OrdinalIgnoreCase);
+            bool remove = args.Length == 1 && args[0] == "--remove";
+            if (args.Length != 0 && !startup && !remove) return;
+            if (AdminPipe.IsAdmin())
+            {
+                if (!startup) MessageBox.Show("請以一般權限開啟 AutoVPN。管理 VPN 時程式會另行要求授權。", "NTUT AutoVPN");
+                return;
+            }
             bool first;
+            string root = AppDomain.CurrentDomain.BaseDirectory;
             using (var reveal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NTUT_AutoVPN_Tray", out first))
             {
                 if (!first)
                 {
-                    if (!startup) reveal.Set();
+                    if (remove)
+                    {
+                        // A second copy can request a preview only for its own directory.
+                        try { using (var signal = EventWaitHandle.OpenExisting(RemovalSignal(root))) signal.Set(); }
+                        catch (WaitHandleCannotBeOpenedException)
+                        {
+                            MessageBox.Show("另一份或較舊的 AutoVPN 正在執行。請先結束其系統匣（可保留 VPN）。", "NTUT AutoVPN");
+                        }
+                        catch (UnauthorizedAccessException) { MessageBox.Show("無法開啟此副本的預覽。", "NTUT AutoVPN"); }
+                    }
+                    else if (!startup) reveal.Set();
                     return;
                 }
                 try
                 {
-                    using (var tray = new TrayApp(AppDomain.CurrentDomain.BaseDirectory, reveal, startup))
+                    using (var signal = new EventWaitHandle(remove, EventResetMode.AutoReset, RemovalSignal(root)))
+                    using (var tray = new TrayApp(root, reveal, startup, signal, remove))
                         Application.Run(tray);
                 }
                 catch (Exception error)
@@ -70,13 +103,21 @@ namespace AutoVPN
     internal sealed class TrayApp : ApplicationContext
     {
         private readonly VpnServiceClient service;
+        private readonly AdminClient admin = new AdminClient(System.Diagnostics.Process.Start);
         private readonly Preferences prefs;
         private readonly EventWaitHandle reveal;
+        private readonly EventWaitHandle removeSignal;
+        private readonly StartupShortcut shortcut;
+        private readonly bool standalone;
+        private readonly ToolStripMenuItem remove = new ToolStripMenuItem("移除 AutoVPN…");
         private readonly Reminder reminder = new Reminder();
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly Dictionary<Command, ToolStripMenuItem> commands = new Dictionary<Command, ToolStripMenuItem>();
         private readonly ToolStripMenuItem header = new ToolStripMenuItem { Enabled = false };
+        private readonly ToolStripMenuItem authority = new ToolStripMenuItem { Enabled = false };
+        private readonly ToolStripMenuItem release = new ToolStripMenuItem("釋放管理員權限");
+        private readonly ToolStripMenuItem exit = new ToolStripMenuItem("結束系統匣（保留 VPN）");
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
         private readonly Dashboard panel;
         private Session session = new Session { State = State.Unknown, Detail = "讀取連線狀態中" };
@@ -85,14 +126,17 @@ namespace AutoVPN
         private string iconKey;
         private bool Busy { get { return executing || DateTime.UtcNow < cooldown; } }
 
-        internal TrayApp(string root, EventWaitHandle reveal, bool startup)
+        internal TrayApp(string root, EventWaitHandle reveal, bool startup, EventWaitHandle removeSignal, bool standalone)
         {
             this.reveal = reveal;
+            this.removeSignal = removeSignal;
+            this.standalone = standalone;
             quietFirstRead = startup;
-            service = new VpnServiceClient(root);
+            service = new VpnServiceClient(root, standalone);
             prefs = new Preferences(root);
             panel = new Dashboard(Execute, p => menu.Show(p));
             menu.Items.Add(header);
+            menu.Items.Add(authority);
             menu.Items.Add(new ToolStripSeparator());
             AddCommand("連線", Command.Connect);
             AddCommand("重新連線…", Command.Reconnect);
@@ -108,19 +152,28 @@ namespace AutoVPN
             var numeric = new ToolStripMenuItem("圖示顯示剩餘分鐘") { Checked = prefs.Numeric, CheckOnClick = true };
             numeric.Click += delegate { prefs.Numeric = numeric.Checked; Save(); };
             menu.Items.Add(numeric);
-            var shortcut = new StartupShortcut(Environment.GetFolderPath(Environment.SpecialFolder.Startup,
+            shortcut = new StartupShortcut(Environment.GetFolderPath(Environment.SpecialFolder.Startup,
                 Environment.SpecialFolderOption.DoNotVerify), Application.ExecutablePath);
             var startupItem = new StartupMenuItem(shortcut, Notify);
             menu.Items.Add(startupItem);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("結束系統匣（保留 VPN）", null, delegate { ExitThread(); });
-            menu.Opening += delegate { startupItem.RefreshState(); RefreshView(); };
+            release.Click += delegate { if (!executing) { admin.Dispose(); RefreshView(); } };
+            exit.Click += delegate { if (!executing) ExitThread(); };
+            menu.Items.Add(release);
+            remove.Click += delegate { PreviewRemoval(); };
+            menu.Items.Add(remove);
+            menu.Items.Add(exit);
+            menu.Opening += delegate(object sender, CancelEventArgs e) {
+                if (!menu.Enabled) { e.Cancel = true; return; }
+                startupItem.RefreshState();
+                RefreshView();
+            };
             tray.ContextMenuStrip = menu;
             tray.MouseClick += delegate(object sender, MouseEventArgs e) {
-                if (e.Button == MouseButtons.Left) panel.Reveal(Cursor.Position);
+                if (menu.Enabled && e.Button == MouseButtons.Left) panel.Reveal(Cursor.Position);
             };
             RefreshView();
-            tray.Visible = true;
+            tray.Visible = !standalone;
             timer.Tick += Tick;
             timer.Start();
         }
@@ -161,6 +214,12 @@ namespace AutoVPN
         private async void Tick(object sender, EventArgs e)
         {
             timer.Interval = 1000;
+            if (removeSignal.WaitOne(0))
+            {
+                if (Busy) Notify("請等候目前的操作完成，再開啟移除預覽。");
+                else PreviewRemoval();
+                return;
+            }
             if (reveal.WaitOne(0)) panel.Reveal(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             RefreshView();
             if (polling || executing || DateTime.UtcNow < nextRead) return;
@@ -191,6 +250,14 @@ namespace AutoVPN
             var left = session.Remaining(now, prefs.Duration);
             tray.Text = TrayText.Tooltip(session, now, prefs.Duration);
             header.Text = session.Online ? TrayText.RemainingLabel(session) + "  " + Session.Clock(left) : session.Detail;
+            if (!executing)
+            {
+                bool active = admin.Active;
+                authority.Text = active ? "管理員權限已啟用" : "一般權限";
+                release.Visible = active;
+            }
+            release.Enabled = exit.Enabled = !executing;
+            remove.Enabled = !Busy;
             foreach (var entry in commands)
                 entry.Value.Enabled = !Busy && VpnServiceClient.Allowed(entry.Key, session);
             var accent = Artwork.Accent(session, left, prefs.Warning);
@@ -206,21 +273,66 @@ namespace AutoVPN
             panel.RefreshSession(session, now, prefs.Duration, prefs.Warning, Busy);
         }
 
-        private static bool Confirm(Command action)
+        private async void PreviewRemoval()
         {
-            string question;
-            switch (action)
+            if (Busy || closing) return;
+            bool quit = standalone;
+            executing = true;
+            timer.Stop();
+            menu.Enabled = false;
+            panel.Hide();
+            try
             {
-                case Command.Connect: question = "使用已儲存的帳密連線？"; break;
-                case Command.Reconnect: question = "中斷目前的 VPN 並重新登入？SSH 和遠端桌面會中斷。"; break;
-                case Command.Disconnect: question = "確定要中斷目前的 VPN？"; break;
-                case Command.Repair: question = "檢查並修復目前 VPN 的暫時路由？此操作不會登入。"; break;
-                default: return true;
+                var current = await Task.Run(() => service.Snapshot(false));
+                var manifest = Path.GetFileName(Application.ExecutablePath) == "AutoVPN.exe" ?
+                    RemovalPlan.PackageManifest() : new string[0];
+                var plan = new RemovalPlan(service, shortcut, current, manifest);
+                bool full, keepLog;
+                using (var dialog = new RemovalDialog(plan))
+                {
+                    if (dialog.ShowDialog() != DialogResult.OK) return;
+                    full = dialog.Full;
+                    keepLog = dialog.KeepLog;
+                }
+                var workflow = new RemovalWorkflow(() => service.Snapshot(false),
+                    expected => admin.Run(Command.PrepareRemoval, expected), admin.ReleaseForRemoval);
+                var result = await Task.Run(() => workflow.Execute(plan, full, keepLog));
+                if (result.Completed || result.Removed.Count != 0) quit = true;
+                if (!result.Finishing) RemovalDialog.ShowResult(result.Summary(), result.Completed);
             }
-            if (action == Command.Connect || action == Command.Reconnect)
-                question += "\n\n驗證失敗不會自動重試。學校連續三次失敗會鎖 IP，請先確認帳密。";
-            return MessageBox.Show(question, "NTUT AutoVPN", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            catch (Exception error)
+            {
+                MessageBox.Show("無法完成移除。\n" + error.Message, "NTUT AutoVPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (quit) ExitThread();
+                else if (!closing)
+                {
+                    removeSignal.Reset();
+                    executing = false;
+                    menu.Enabled = true;
+                    nextRead = DateTime.MinValue;
+                    timer.Start();
+                }
+            }
+        }
+
+        private void Report(Command action, AdminResult result)
+        {
+            if (AdminRequest.LogsIn(action) && (result == AdminResult.Submitted ||
+                result == AdminResult.Uncertain || result == AdminResult.Failed))
+                cooldown = DateTime.UtcNow.AddSeconds(AdminRequest.CooldownSeconds);
+            switch (result)
+            {
+                case AdminResult.Changed: Notify("連線狀態已變更，已取消操作。"); break;
+                case AdminResult.Expired: Notify("操作已逾時，已取消。"); break;
+                case AdminResult.Cooldown: Notify("請先等待上次操作完成。"); break;
+                case AdminResult.InvalidPackage: Notify("程式檔案缺少或版本不符，已停止。請還原完整套件或重新編譯。"); break;
+                case AdminResult.MissingCredentials: Notify("請先在系統匣選擇「設定帳密」。"); break;
+                case AdminResult.Failed: Notify("操作未完成，請先查看連線日誌。"); break;
+                case AdminResult.Uncertain: Notify("未收到操作結果，請先確認狀態和日誌。程式不會重送。"); break;
+            }
         }
 
         private async void Execute(Command action)
@@ -231,13 +343,29 @@ namespace AutoVPN
             try
             {
                 panel.Hide();
-                if (!Confirm(action) || closing) return;
-                if (action == Command.Connect || action == Command.Reconnect) cooldown = DateTime.UtcNow.AddSeconds(15);
-                await Task.Run(() => service.Run(action, expected));
+                if (!AdminRequest.IsAdminAction(action))
+                {
+                    await Task.Run(() => service.RunLocal(action));
+                    return;
+                }
+                if (AdminRequest.LogsIn(action) && !service.HasCredentials)
+                {
+                    Report(action, AdminResult.MissingCredentials);
+                    return;
+                }
+                authority.Text = admin.Active ? "等待操作確認" : "等待管理員授權";
+                RefreshView();
+                var result = await Task.Run(() => admin.Run(action, expected));
+                Report(action, result);
             }
             catch (Win32Exception error) { if (error.NativeErrorCode != 1223) Notify(error.Message); }
             catch (Exception error) { Notify(error.Message); }
-            finally { executing = false; nextRead = DateTime.MinValue; }
+            finally
+            {
+                executing = false;
+                nextRead = DateTime.MinValue;
+                if (!closing) RefreshView();
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -246,6 +374,7 @@ namespace AutoVPN
             {
                 closing = true;
                 timer.Dispose();
+                admin.Dispose();
                 tray.Visible = false;
                 var icon = tray.Icon;
                 tray.Dispose();

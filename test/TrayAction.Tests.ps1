@@ -22,6 +22,10 @@ exit 0
 '@
         Set-Content -LiteralPath "$fixture\config\config.ps1" -Value @'
 function Get-VpnConfig($RootDir,$ConfigKey) { Join-Path $RootDir $ConfigKey }
+function Import-Clixml($LiteralPath, $ErrorAction) {
+    if ($invalidCredential) { throw 'Unable to decrypt' }
+    [pscredential]::new('dummy', (ConvertTo-SecureString 'fake' -AsPlainText -Force))
+}
 function Get-Process($Id,$Name,$ErrorAction) {
     if ($Name -eq "openconnect") { return }
     $fake = [pscustomobject]@{
@@ -51,6 +55,7 @@ function Get-NetIPAddress($AddressFamily,$AddressState) {
         $events = [Collections.Generic.List[string]]::new()
         $fakeParent = 111
         $cleanupFailed = $false
+        $invalidCredential = $false
     }
 
     AfterEach { $env:LOGFILE = $savedLog }
@@ -64,6 +69,14 @@ function Get-NetIPAddress($AddressFamily,$AddressState) {
     It 'issues one start for a confirmed reconnect' {
         & $entry Reconnect 111 222
         ($events -join ',') | Should Be 'stop powershell,stop openconnect,cleanup,start'
+    }
+
+    It 'preserves the existing session when the current user cannot read the credential' {
+        $invalidCredential = $true
+        & $entry Reconnect 111 222
+        $LASTEXITCODE | Should Be 1
+        $events.Count | Should Be 0
+        Test-Path "$fixture\PidFile" | Should Be $true
     }
 
     It 'cancels the new login if the previous cleanup timed out' {

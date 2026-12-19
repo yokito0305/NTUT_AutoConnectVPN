@@ -14,6 +14,7 @@ namespace AutoVPN
         internal const string FileName = "NTUT AutoVPN.lnk";
         private const string Description = "NTUT AutoVPN - 僅啟動系統匣";
         private readonly string folder, executable;
+        internal string LinkPath { get { return Path.Combine(folder, FileName); } }
 
         internal StartupShortcut(string folder, string executable)
         {

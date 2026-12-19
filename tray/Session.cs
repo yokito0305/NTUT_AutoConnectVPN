@@ -11,7 +11,8 @@ namespace AutoVPN
     {
         internal State State;
         internal int MonitorId, ClientId;
-        internal DateTime Started;
+        internal long MonitorTicks, ClientTicks;
+        internal DateTime Started, LastAttempt;
         internal DateTime? Expires;
         internal RouteState Routing = RouteState.Pending;
         internal int RouteIndex;
@@ -59,6 +60,7 @@ namespace AutoVPN
                 string message = line.Substring(22);
                 if (message.StartsWith("=== VPN monitor started") || message.StartsWith("Attempting to connect"))
                 {
+                    result.LastAttempt = when;
                     if (message.StartsWith("===")) active = message.Contains("Service PID: " + monitor + ")");
                     established = failed = false;
                     result.Expires = null;
@@ -69,11 +71,14 @@ namespace AutoVPN
                     result.Detail = "連線中";
                 }
                 else if (message.StartsWith("Authentication failed") || message.StartsWith("Tunnel setup timed out") ||
-                         message.StartsWith("VPN session error") || message.StartsWith("No valid saved credential"))
+                         message.StartsWith("VPN session error") || message.StartsWith("No valid saved credential") ||
+                         message.StartsWith("Tray runtime check failed"))
                 {
                     failed = true;
                     established = false;
-                    result.Detail = message.StartsWith("Authentication") ? "驗證失敗，已停止重試" :
+                    result.Detail = message.StartsWith("Tray runtime") ? "程式檔案驗證失敗" :
+                        message.StartsWith("No valid saved") ? "無法讀取帳密，請重新設定" :
+                        message.StartsWith("Authentication") ? "驗證失敗，已停止重試" :
                         message.StartsWith("Tunnel") ? "連線逾時" : "連線失敗，請查看日誌";
                 }
                 else if (message.StartsWith("OpenConnect exited") || message.StartsWith("Established tunnel ended"))

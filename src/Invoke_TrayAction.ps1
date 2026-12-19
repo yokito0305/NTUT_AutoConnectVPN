@@ -45,6 +45,17 @@ try {
         exit $LASTEXITCODE
     }
 
+    # Avoid dropping a working tunnel if this user cannot decrypt the saved file.
+    # This is a local preflight only. Authentication still belongs to the monitor.
+    if ($Action -eq 'Reconnect') {
+        $path = Get-VpnConfig -RootDir $RootDir -ConfigKey CredentialFile
+        $saved = Import-Clixml -LiteralPath $path -ErrorAction Stop
+        if ($saved -isnot [pscredential] -or !$saved.UserName -or !$saved.Password.Length) {
+            throw 'No valid saved VPN credential. Current connection preserved.'
+        }
+        $saved.Password.Dispose()
+    }
+
     # Stop the monitor first so it cannot interpret a manual stop as a dropped tunnel.
     $monitor.Kill()
     if (-not $monitor.WaitForExit(5000)) { throw 'Monitor stop timed out.' }
@@ -59,7 +70,7 @@ try {
         if ((Test-Path $pidPath) -or (Get-Process -Name openconnect -ErrorAction SilentlyContinue)) {
             throw 'Another connection already exists.'
         }
-        Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $servicePath + '"'),'-AlreadyElevated','-TrayMode' -WindowStyle Hidden
+        Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $servicePath + '"'),'-AlreadyElevated','-TrayMode' -WindowStyle Hidden
     }
 } catch {
     Write-Log ("Tray action $Action cancelled: " + $_.Exception.Message)

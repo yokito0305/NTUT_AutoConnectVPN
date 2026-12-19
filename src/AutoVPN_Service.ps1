@@ -120,6 +120,9 @@ function Get-CredentialData {
     $credData = Load-Credential -Candidates $Candidates
     if ($credData) { return $credData }
 
+    # The tray opens credential setup explicitly in the original user's process.
+    if ($TrayMode) { return $null }
+
     Write-Log "No valid credential found. Triggering interactive setup."
     Invoke-CredentialSetup -SetupScript $SetupScript
     return (Load-Credential -Candidates $Candidates)
@@ -225,7 +228,7 @@ function Start-VpnRouteGuard {
     $existing = @($Baseline | Where-Object { $_.NextHop -eq $TunnelAddress.IPAddressToString } |
         ForEach-Object { "$($_.InterfaceIndex)/$($_.DestinationPrefix)" })
     if ($existing.Count) { $arguments += @('-ExistingRoutes', ($existing -join ',')) }
-    Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -WindowStyle Hidden -PassThru -ErrorAction Stop
+    Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList $arguments -WindowStyle Hidden -PassThru -ErrorAction Stop
 }
 
 function Wait-VpnSession {
@@ -341,9 +344,46 @@ function Monitor-OpenConnect {
     }
 }
 
+# The controller can exit while a connected monitor is still running. Pin the
+# verified files needed by future route guards and automatic reconnects here.
+function Open-TrayRuntime {
+    param([string] $Directory, [string] $Manifest)
+
+    $handles = [Collections.Generic.List[IO.FileStream]]::new()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $names = @()
+        foreach ($line in ($Manifest -split "\n")) {
+            $expected, $relative = $line.Split('|')
+            if ($expected -notmatch '^[0-9A-F]{64}$' -or
+                $relative -notmatch '^(?:bin\\[^\\/:*?"<>|]+\.(?:exe|dll|js)|src\\(?:lib\\)?[\w-]+\.ps1|config\\config\.ps1)$') {
+                throw 'Invalid tray runtime manifest.'
+            }
+            $file = [IO.File]::Open((Join-Path $Directory $relative), 'Open', 'Read', 'Read')
+            $handles.Add($file)
+            if ([BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '') -ne $expected) {
+                throw 'Tray runtime file changed.'
+            }
+            $names += $relative
+        }
+        if ($names -notcontains 'bin\openconnect.exe' -or $names -notcontains 'src\Watch_VpnRoutes.ps1') {
+            throw 'Missing tray runtime files.'
+        }
+        return $handles
+    } catch {
+        foreach ($file in $handles) { $file.Dispose() }
+        throw
+    } finally { $sha.Dispose() }
+}
+
+function New-VpnServiceMutex {
+    return [System.Threading.Mutex]::new($false, 'Local\NTUT_AutoConnectVPN')
+}
+
 function Start-VpnService {
     # Acquire before checking the PID file so simultaneous launches cannot race.
-    $lock = [System.Threading.Mutex]::new($false, 'Local\NTUT_AutoConnectVPN')
+    $lock = New-VpnServiceMutex
+    $runtime = @()
     $ownsLock = $false
     $ownsPid = $false
     try {
@@ -355,6 +395,14 @@ function Start-VpnService {
             $existingPid = Get-Content $PidFile -ErrorAction SilentlyContinue
             if ($existingPid -and (Get-Process -Id $existingPid -ErrorAction SilentlyContinue)) {
                 Write-Log 'VPN monitor service is already running.'
+                return
+            }
+        }
+        if ($TrayMode) {
+            try {
+                $runtime = @(Open-TrayRuntime -Directory $RootDir -Manifest $env:NTUT_TRAY_RUNTIME)
+            } catch {
+                Write-Log 'Tray runtime check failed. Login cancelled. No retry.'
                 return
             }
         }
@@ -384,6 +432,7 @@ function Start-VpnService {
         }
         Write-Log 'VPN stopped. Review the log before restarting manually.'
     } finally {
+        foreach ($file in $runtime) { $file.Dispose() }
         if ($ownsPid) { Remove-Item -LiteralPath $PidFile -ErrorAction SilentlyContinue }
         if ($ownsLock) { $lock.ReleaseMutex() }
         $lock.Dispose()

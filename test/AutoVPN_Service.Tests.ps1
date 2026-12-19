@@ -1,6 +1,9 @@
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $autoScript = Join-Path $repoRoot 'src/AutoVPN_Service.ps1'
 . $autoScript
+# The dot-sourced service points logging at the installed copy. Never let a
+# failed mock or assertion write test messages into the user's connection log.
+$env:LOGFILE = $null
 
 # Ensure Write-Log is available for tests (mock if lib not loaded)
 if (-not (Get-Command Write-Log -ErrorAction SilentlyContinue)) {
@@ -101,7 +104,20 @@ Describe 'AutoVPN_Service OpenConnect operations' {
     }
 }
 
+Describe 'Tray credential failure' {
+    It 'never prompts for or retries credential setup in the elevated tray worker' {
+        $TrayMode = $true
+        Mock Load-Credential { return $null }
+        Mock Invoke-CredentialSetup { throw 'Unexpected elevated setup' }
+        Get-CredentialData -Candidates @('missing.xml') -SetupScript 'setup.ps1' | Should Be $null
+        Assert-MockCalled Load-Credential -Times 1 -Exactly -Scope It
+        Assert-MockCalled Invoke-CredentialSetup -Times 0 -Exactly -Scope It
+    }
+}
+
 Describe 'AutoVPN_Service Get-CredentialData' {
+    Mock Invoke-CredentialSetup { throw 'Unexpected interactive setup' }
+
     It 'returns credential data when valid credential exists' {
         $credPath = Join-Path $TestDrive 'found.xml'
         $cred = New-Object System.Management.Automation.PSCredential ('founduser', (ConvertTo-SecureString 'foundpass' -AsPlainText -Force))
@@ -128,6 +144,34 @@ Describe 'AutoVPN_Service Get-CredentialData' {
 
         $result.Credential.UserName | Should Be 'user1'
         $result.Path | Should Be $cred1Path
+    }
+}
+
+Describe 'Tray runtime handoff' {
+    BeforeEach {
+        $root = Join-Path $TestDrive 'runtime'
+        New-Item -ItemType Directory -Force -Path "$root\bin","$root\src" | Out-Null
+        $files = @('bin\openconnect.exe','src\Watch_VpnRoutes.ps1')
+        $manifest = ($files | ForEach-Object {
+            $path = Join-Path $root $_
+            Set-Content -LiteralPath $path -Value '# test only'
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash + '|' + $_
+        }) -join [char]10
+    }
+    It 'retains verified worker files independently of the controller' {
+        $runtime = @(Open-TrayRuntime -Directory $root -Manifest $manifest)
+        try {
+            $runtime.Count | Should Be 2
+            { [IO.File]::WriteAllText("$root\src\Watch_VpnRoutes.ps1", 'changed') } | Should Throw
+        } finally { foreach ($handle in $runtime) { $handle.Dispose() } }
+    }
+    It 'rejects modified files and releases partial locks' {
+        Set-Content -LiteralPath "$root\src\Watch_VpnRoutes.ps1" -Value '# changed'
+        { Open-TrayRuntime -Directory $root -Manifest $manifest } | Should Throw
+        [IO.File]::WriteAllText("$root\bin\openconnect.exe", 'released')
+    }
+    It 'refuses missing runtime information before a login' {
+        { Open-TrayRuntime -Directory $root -Manifest '' } | Should Throw
     }
 }
 
@@ -185,6 +229,7 @@ class StdinProbe {
     $dummy = [pscredential]::new('dummy', $secret)
 
     BeforeEach {
+        Mock New-VpnServiceMutex { [Threading.Mutex]::new($false) }
         Mock Write-Log {}
         Mock Show-StatusWindow {}
         Mock Start-VpnRouteGuard {}

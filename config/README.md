@@ -4,7 +4,9 @@
 
 ## 概述
 
-AutoVPN 使用集中的配置檔案系統來管理所有 VPN 相關設定。所有設定值都集中在 `config/config.ps1` 中，確保配置的一致性和易於維護。
+`config/config.ps1` 管理 VPN 服務設定。系統匣的提醒、預估時限與圖示偏好則保存在 `AutoVPN.ini`。
+
+> **v1.3.0 綠色版**會核對 `config/config.ps1` 的內容。若要修改這個檔案，請先在方便斷線時停止 VPN，並依[開發與測試](../README.md#開發與測試)從原始碼重新編譯。透過選單修改提醒或設定帳密不需重新編譯。
 
 ## 配置檔案位置
 
@@ -31,7 +33,7 @@ AutoVPN/
 
 **預設值**: `.\bin\openconnect.exe`
 
-**說明**: OpenConnect 應用程式的完整路徑。如果您將 OpenConnect 安裝在不同位置，需要修改此值。
+系統匣使用套件內的 `bin\openconnect.exe`。BAT 腳本在找不到這份執行檔時，會再檢查 `C:\Program Files\OpenConnect-GUI\openconnect.exe`。
 
 **範例**:
 ```powershell
@@ -101,7 +103,7 @@ $global:Config_ReconnectDelaySeconds = 15  # 15 秒後重連
 
 **變數名稱**: `$Config_ProcessTerminationDelaySeconds`
 
-**預設值**: `2`
+預設等待 `3` 秒。
 
 **說明**: 強制終止 OpenConnect 進程後，等待多少秒以確保進程完全終止。增加此值可確保更可靠的進程清理。
 

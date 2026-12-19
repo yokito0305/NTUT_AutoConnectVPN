@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace AutoVPN
 {
-    internal static class TrayTests
+    internal static partial class TrayTests
     {
         private static int passed;
         private static void Check(bool condition, string name)
@@ -166,6 +166,10 @@ namespace AutoVPN
             Check(waiting.State == State.Starting && !waiting.CanStart, "service busy");
             var error = Session.Read(new[] { start, attempt, up, failed }, 0, 0, at);
             Check(error.State == State.Failed && !error.Online, "late rejection");
+            const string runtime = "[2026-04-01 10:00:03] Tray runtime check failed. Login cancelled. No retry.";
+            Check(Session.Read(new[] { runtime }, 0, 0, at).State == State.Failed, "runtime failure is visible");
+            const string credentials = "[2026-04-01 10:00:03] No valid saved credential. Stopping.";
+            Check(Session.Read(new[] { credentials }, 0, 0, at).Detail.Contains("重新設定"), "credential setup hint");
             Check(!VpnServiceClient.Allowed(Command.Connect, online), "no duplicate login");
             foreach (var command in new[] { Command.Connect, Command.Reconnect, Command.Disconnect, Command.Repair })
                 Check(!VpnServiceClient.Allowed(command, stale), "block uncertain state " + command);
@@ -197,11 +201,15 @@ namespace AutoVPN
         {
             try
             {
+                if (args.Length > 0 && args[0] == AdminPipe.Mode) return FakeController(args);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 var session = Offline();
                 RouteTests();
                 StartupTests();
+                RemovalTests();
+                Console.WriteLine("Removal checks passed.");
+                AdminTests(args[0]);
                 var now = session.Started.AddMinutes(61);
                 Console.WriteLine("Offline checks passed: " + passed);
                 if (args[1] == "live")

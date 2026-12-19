@@ -9,6 +9,10 @@ namespace AutoVPN
 {
     internal static class TrayText
     {
+        // NTUT VPN FAQ: https://cnc.ntut.edu.tw/p/404-1004-61679.php?Lang=zh-tw
+        internal const string LockoutWarning = "帳密輸錯 3 次會鎖定帳號，請停止重試。";
+        internal const string LockoutRetry = "反覆重試可能讓鎖定延長至數小時。";
+
         internal static string RemainingLabel(Session session)
         {
             return session.Expires.HasValue ? "剩餘時間" : "預估剩餘";
@@ -223,7 +227,8 @@ namespace AutoVPN
             {
                 LabelText(g, session.Detail, 20, 88, 312, 36, 21, accent, style: FontStyle.Bold);
                 LabelText(g, session.State == State.Failed ? "請先確認帳密，避免重複登入。" : "開啟面板不會送出登入請求。", 20, 137, 312, 26, 15, Muted);
-                LabelText(g, "登入失敗三次可能導致 IP 被封鎖。", 20, 177, 312, 26, 14, Artwork.Amber);
+                LabelText(g, TrayText.LockoutWarning, 20, 173, 312, 24, 14, Artwork.Amber);
+                LabelText(g, TrayText.LockoutRetry, 20, 197, 312, 24, 14, Muted);
             }
         }
 
