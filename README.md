@@ -1,24 +1,26 @@
 # NTUT AutoVPN
 
-在 Windows 上使用 OpenConnect 和 PowerShell 連線到臺北科技大學 VPN。預設採用 GlobalProtect 協定，連線建立後由背景服務監控。
+在 Windows 上使用 OpenConnect 和 PowerShell 連線到臺北科技大學 VPN。v1.1.0 新增免安裝的 **AutoVPN 系統匣程式**，可查看剩餘時間、接收到期提醒和管理連線。原有 BAT 操作方式繼續支援。
 
-> **登入失敗三次可能導致 IP 被封鎖。** 若啟動後沒有看到視窗，請先查看 `vpn_history.log`。每次手動執行 `Start_VPN.bat` 都可能再次送出帳密，請勿連續點擊。
+> **登入失敗三次可能導致 IP 被封鎖。** 若連線未成功，請先查看 `vpn_history.log`。請勿反覆按「連線」、「重新連線」或執行 `Start_VPN.bat`。
+
+![AutoVPN 系統匣面板示意，顯示倒數、預估到期時間與路由狀態](docs/autovpn-tray.png)
 
 ## 快速開始
 
 ### Windows 64 位元完整包（建議）
 
-從 [GitHub Releases](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/latest) 下載 `NTUT_AutoVPN_v1.0.1.zip`，完整解壓縮至可寫入的資料夾。內含 OpenConnect 9.12、相依檔案與路由監控腳本，無須另外下載 `openconnect-core-win64.zip` 或執行 `Setup.bat`。
+下載 [NTUT_AutoVPN_v1.1.0.zip](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.1.0/NTUT_AutoVPN_v1.1.0.zip)，完整解壓縮至可寫入的資料夾。內含 `AutoVPN.exe`、OpenConnect 9.12、相依檔案、路由監控腳本和四個 BAT 入口，無須另外下載 `openconnect-core-win64.zip` 或執行 `Setup.bat`。系統匣程式使用 .NET Framework 4.8。
 
 **從舊版升級**時，請先結束舊版服務，再將新版解壓縮至新資料夾。請勿混用不同版本的 `src` 和 `bin`。若想核對下載檔案，在下載目錄執行下列指令，將輸出與同一版的 `SHA256SUMS.txt` 比對。
 
 ```powershell
-Get-FileHash .\NTUT_AutoVPN_v1.0.1.zip -Algorithm SHA256
+Get-FileHash .\NTUT_AutoVPN_v1.1.0.zip -Algorithm SHA256
 ```
 
 ### 從原始碼安裝
 
-Git 儲存庫和 GitHub 自動產生的 Source code 壓縮檔不含 OpenConnect。在 PowerShell 執行以下指令，安裝程式會下載 OpenConnect 至 `bin\` 並檢查設定。
+Git 儲存庫和 GitHub 自動產生的 Source code 壓縮檔不含 `AutoVPN.exe` 和 OpenConnect。在 PowerShell 執行以下指令，安裝程式會下載 OpenConnect 至 `bin\` 並檢查設定。若要使用系統匣，請再依[開發與測試](#開發與測試)編譯。
 
 ```powershell
 git clone https://github.com/yokito0305/NTUT_AutoConnectVPN.git
@@ -27,6 +29,10 @@ cd NTUT_AutoConnectVPN
 ```
 
 ### 第一次連線
+
+**使用系統匣**時，雙擊 `AutoVPN.exe`，在工作列右下角的 **∧** 找到盾牌。右鍵選「設定帳密」並完成本機儲存，再選「連線」一次，確認後同意 Windows 權限要求。看到「已連線」後即可使用校網。無須再執行 `Start_VPN.bat`。
+
+**使用 BAT** 時請依序執行下列步驟。
 
 1. 執行 `Set_VPN_Credential.bat`，輸入學校 VPN 帳號與密碼。密碼輸入時會隱藏。這一步只在本機儲存，**不會向學校驗證帳密**。
 2. 視窗可能在輸入後立即關閉。確認專案目錄下的 `vpn_cred.xml` 已建立或更新，再執行一次 `Start_VPN.bat` 並同意系統管理員權限要求。
@@ -42,6 +48,18 @@ cd NTUT_AutoConnectVPN
 | `Check_VPN.bat` | 查看 OpenConnect 程序與執行時間。請搭配日誌確認隧道是否建立。 |
 | `Stop_VPN.bat` | 停止監控服務及所有 OpenConnect 程序。若有其他 OpenConnect 連線，也會一併中斷。 |
 | `Set_VPN_Credential.bat` | 更新本機帳密，服務下次啟動時讀取。 |
+
+### 選用的 Windows 系統匣程式
+
+請將 `AutoVPN.exe` 和 `src`、`config`、`bin` 一起保留。同一資料夾的 BAT 已啟動 VPN 時，可以直接開啟系統匣程式，不必重連。再次執行會顯示同一個面板。
+
+- **滑鼠停在盾牌上**會顯示連線狀態、剩餘時間和到期時間。正常的路由資訊留在面板，異常時才在提示中標示。
+- **左鍵**查看連線時間、到期倒數與校網路由。綠色表示已連線，黃色表示連線中或即將到期，紅色表示失敗或路由異常，灰色表示未連線或狀態不明。路由檢查只讀取本機路由表，無法保證遠端主機可用。
+- **右鍵**可設定帳密、開啟日誌、調整提醒、將圖示切換為剩餘分鐘。連線、中斷、重連與修復路由都要先確認，並可能出現 Windows 權限提示。重新連線會中斷目前的 SSH 等工作。
+- **到期提醒**預設提前 5 分鐘通知，到期再通知一次。若日誌記有 OpenConnect 回報的驗證到期時間，優先使用該時間。否則從隧道建立時間推算，預設 4 小時，可從選單調整。倒數歸零不代表隧道已斷線。Windows 通知設定可能影響提醒顯示。
+- **結束系統匣**會保留 VPN。開啟面板、定時檢查和到期提醒都不會送出帳密或觸發重連。背景服務的斷線處理仍依下方規則執行。使用 BAT 啟動時仍會顯示原本的狀態視窗。
+
+面板以 Segoe UI Semibold 顯示時間，中文使用微軟正黑體。倒數與到期時間並排顯示，方便快速查看。若校內服務無法使用，可從右鍵選單選「檢查並修復路由」，這項操作只處理現有隧道，不會重新登入。
 
 ## 登入與重連規則
 
@@ -107,9 +125,17 @@ Get-Content .\vpn_history.log -Tail 15
 
 - `vpn_cred.xml` 包含帳號和加密後的密碼。請在同一台電腦上使用相同的 Windows 帳戶。更換電腦或帳戶時請重新設定。
 - `vpn_history.log` 記錄連線狀態。回報問題時只附必要的片段，先遮蔽帳號、主機名稱和其他識別資訊。
+- `AutoVPN.ini` 存放系統匣的提醒、預估時限和圖示偏好，不含帳密。
 - 請勿上傳憑證、密碼或完整的驗證流量。
 
 ## 開發與測試
+
+系統匣程式使用 64 位元 Windows 的 .NET Framework 4.8 內建 C# 編譯器。重新編譯前先結束系統匣，VPN 可繼續運作。以下指令依序產生根目錄的 `AutoVPN.exe` 並執行離線檢查。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tray\build.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tray\build.ps1 -Test
+```
 
 在專案根目錄使用 Windows PowerShell 5.1 和 Pester 3.4.0 執行離線測試。測試使用假帳密和本機替身，涵蓋密碼位元組、延遲驗證失敗、逾時與重連停止條件。
 

@@ -1,7 +1,8 @@
 # Original location: D:\Program Files\script\src\AutoVPN_Service.ps1
 
 param(
-    [switch] $AlreadyElevated
+    [switch] $AlreadyElevated,
+    [switch] $TrayMode
 )
 
 function Test-IsAdministrator {
@@ -134,6 +135,9 @@ function Set-WorkingContext {
 function Show-StatusWindow {
     param([string] $StatusScript)
 
+    # Preserve the console status window for batch-only users.
+    if ($TrayMode) { return }
+
     if (Test-Path $StatusScript) {
         Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-NoExit','-File',"`"$StatusScript`"" -WindowStyle Normal
     }
@@ -252,6 +256,10 @@ function Wait-VpnSession {
                 continue
             }
             $pending[$i] = $readers[$i].ReadLineAsync()
+            # Only retain the time, never raw authentication output.
+            if ($line -match '^Session authentication will expire at (?<expiry>(?:[A-Za-z]{3} [A-Za-z]{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?))$') {
+                Write-Log ("Session authentication will expire at " + $Matches.expiry)
+            }
             if ($line -match $authFailure) {
                 Write-Log 'Authentication failed or additional input required. No retry.'
                 return $false

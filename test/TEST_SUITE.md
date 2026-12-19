@@ -10,7 +10,14 @@
 | `Stop_VPN_Logic.Tests.ps1` | 2 | ✅ 通過 | VPN 停止邏輯 |
 | `VpnCommon.Tests.ps1` | 2 | ✅ 通過 | 共用函式庫功能 |
 | `VpnRoutes.Tests.ps1` | 9 | ✅ 通過 | Windows 路由選擇與清理 |
-| **合計** | **40** | **✅ 全部通過** | - |
+| `TrayAction.Tests.ps1` | 4 | ✅ 通過 | 模擬中斷、重連、修復與程序身分變更 |
+| **Pester 合計** | **44** | **✅ 全部通過** | - |
+
+### 系統匣測試
+
+在專案根目錄執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tray\build.ps1 -Test`。獨立的 `Tray.Tests.cs` 使用模擬日誌檢查連線狀態、到期時間、提醒去重、選單保護及圖示，再離屏繪製面板。
+
+若目前已有連線，可將 `-Test` 改為 `-Live`，額外唯讀檢查本機監控程序、OpenConnect 子程序、日誌和已記錄的直連路由。可加上 `-Preview "$env:TEMP\AutoVPN-preview.png"` 輸出面板。測試不會啟動 VPN 或傳送登入請求。
 
 ---
 

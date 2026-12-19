@@ -150,6 +150,8 @@ class StdinProbe {
                 break;
             case "connected.invalid":
             case "rejected.invalid":
+                Console.Error.WriteLine("Session authentication will expire at Wed Apr  1 12:00:00 2026");
+                Console.Error.WriteLine("Session authentication will expire at unexpected payload");
                 Console.Error.WriteLine("Configured as 192.0.2.1, with SSL connected");
                 if (args[args.Length - 1] == "rejected.invalid")
                     Console.Error.WriteLine("Failed to complete authentication");
@@ -220,6 +222,8 @@ class StdinProbe {
             Wait-VpnSession $p '' -StableSeconds 0 | Should Be $true
         } finally { $p.Dispose() }
         Assert-MockCalled Show-StatusWindow -Times 1 -Exactly -Scope It
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'Session authentication will expire at Wed Apr  1 12:00:00 2026' }
+        Assert-MockCalled Write-Log -Times 0 -Exactly -Scope It -ParameterFilter { $Message -like '*unexpected payload*' }
         Assert-MockCalled Start-VpnRouteGuard -Times 1 -Exactly -Scope It -ParameterFilter { "$TunnelAddress" -eq '192.0.2.1' }
     }
 
