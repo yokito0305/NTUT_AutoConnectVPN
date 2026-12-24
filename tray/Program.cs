@@ -77,6 +77,7 @@ namespace AutoVPN
         internal static readonly int[] Minutes = { 0, 5, 10, 15, 30 };
         internal int Duration = 4, Warning = 5;
         internal bool Numeric;
+        internal TransportMode Mode;
         private readonly string path;
 
         internal Preferences(string root)
@@ -85,6 +86,8 @@ namespace AutoVPN
             if (!File.Exists(path)) return;
             foreach (var line in File.ReadAllLines(path))
             {
+                if (String.Equals(line, "transport=HttpsOnly", StringComparison.OrdinalIgnoreCase))
+                    Mode = TransportMode.HttpsOnly;
                 var pair = line.Split('=');
                 int value;
                 if (pair.Length != 2 || !Int32.TryParse(pair[1], out value)) continue;
@@ -96,7 +99,8 @@ namespace AutoVPN
 
         internal void Save()
         {
-            File.WriteAllLines(path, new[] { "hours=" + Duration, "minutes=" + Warning, "numeric=" + (Numeric ? 1 : 0) });
+            File.WriteAllLines(path, new[] { "hours=" + Duration, "minutes=" + Warning,
+                "numeric=" + (Numeric ? 1 : 0), "transport=" + Mode });
         }
     }
 
@@ -134,10 +138,19 @@ namespace AutoVPN
             quietFirstRead = startup;
             service = new VpnServiceClient(root, standalone);
             prefs = new Preferences(root);
-            panel = new Dashboard(Execute, p => menu.Show(p));
+            panel = new Dashboard(Execute, p => menu.Show(p), service.Server, SelectMode);
             menu.Items.Add(header);
             menu.Items.Add(authority);
             menu.Items.Add(new ToolStripSeparator());
+            var modes = new ToolStripMenuItem("下次連線模式");
+            foreach (TransportMode mode in Enum.GetValues(typeof(TransportMode)))
+            {
+                var choice = new ToolStripMenuItem(mode.Option());
+                choice.Click += delegate { SelectMode(mode); };
+                modes.DropDownOpening += delegate { choice.Checked = prefs.Mode == mode; };
+                modes.DropDownItems.Add(choice);
+            }
+            menu.Items.Add(modes);
             AddCommand("連線", Command.Connect);
             AddCommand("重新連線…", Command.Reconnect);
             AddCommand("中斷連線…", Command.Disconnect);
@@ -199,6 +212,13 @@ namespace AutoVPN
             menu.Items.Add(group);
         }
 
+        private void SelectMode(TransportMode mode)
+        {
+            if (executing || prefs.Mode == mode) return;
+            prefs.Mode = mode;
+            Save();
+        }
+
         private void Save()
         {
             RefreshView();
@@ -220,7 +240,11 @@ namespace AutoVPN
                 else PreviewRemoval();
                 return;
             }
-            if (reveal.WaitOne(0)) panel.Reveal(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+            if (reveal.WaitOne(0))
+            {
+                var area = Screen.PrimaryScreen.WorkingArea;
+                panel.Reveal(new Point(area.Right - 1, area.Bottom - 1));
+            }
             RefreshView();
             if (polling || executing || DateTime.UtcNow < nextRead) return;
             polling = true;
@@ -270,7 +294,7 @@ namespace AutoVPN
                 if (previous != null) previous.Dispose();
                 iconKey = key;
             }
-            panel.RefreshSession(session, now, prefs.Duration, prefs.Warning, Busy);
+            panel.RefreshSession(session, now, prefs.Duration, prefs.Warning, Busy, prefs.Mode);
         }
 
         private async void PreviewRemoval()
@@ -339,6 +363,7 @@ namespace AutoVPN
         {
             if (Busy || !VpnServiceClient.Allowed(action, session)) return;
             var expected = session;
+            var mode = AdminRequest.LogsIn(action) ? prefs.Mode : TransportMode.EspPreferred;
             executing = true;
             try
             {
@@ -355,7 +380,7 @@ namespace AutoVPN
                 }
                 authority.Text = admin.Active ? "等待操作確認" : "等待管理員授權";
                 RefreshView();
-                var result = await Task.Run(() => admin.Run(action, expected));
+                var result = await Task.Run(() => admin.Run(action, expected, mode));
                 Report(action, result);
             }
             catch (Win32Exception error) { if (error.NativeErrorCode != 1223) Notify(error.Message); }

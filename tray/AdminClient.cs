@@ -67,13 +67,13 @@ namespace AutoVPN
         }
 
         // Call serially from the UI's busy section. An incomplete reply is never replayed.
-        internal AdminResult Run(Command action, Session expected)
+        internal AdminResult Run(Command action, Session expected, TransportMode mode = TransportMode.EspPreferred)
         {
             if (!AdminRequest.IsAdminAction(action) || !VpnServiceClient.Allowed(action, expected))
                 return AdminResult.Changed;
             long issued = DateTime.UtcNow.Ticks;
             if (!Active) Open();
-            var request = new AdminRequest(++number, action, expected, issued);
+            var request = new AdminRequest(++number, action, expected, issued, mode);
             if (!request.ValidAt(DateTime.UtcNow))
             {
                 Dispose();

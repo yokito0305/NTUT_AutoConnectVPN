@@ -18,8 +18,8 @@ namespace AutoVPN
             using (var tray = Process.GetProcessById(pid))
             {
                 if (!AdminPipe.SameTray(tray)) return AdminPipe.WrongUser;
-                var deny = new AdminSession(Sample, action => false,
-                    (action, state) => { throw new InvalidOperationException(); }, () => !tray.HasExited);
+                var deny = new AdminSession(Sample, (action, mode) => false,
+                    (action, state, mode) => { throw new InvalidOperationException(); }, () => !tray.HasExited);
                 try { AdminPipe.Serve(id, tray, deny); }
                 catch (EndOfStreamException) { }
                 return 0;

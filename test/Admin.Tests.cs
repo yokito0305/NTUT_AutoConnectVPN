@@ -28,8 +28,8 @@ namespace AutoVPN
             using (var tray = Process.GetProcessById(pid))
             {
                 if (!AdminPipe.SameTray(tray)) return 11;
-                var controller = new AdminSession(FakeTunnel, action => action != Command.Disconnect,
-                    (action, session) => {
+                var controller = new AdminSession(FakeTunnel, (action, mode) => action != Command.Disconnect,
+                    (action, session, mode) => {
                         if (action == Command.Reconnect) Environment.Exit(15); // Lost reply.
                         return AdminResult.Submitted;
                     }, () => !tray.HasExited);
@@ -98,8 +98,8 @@ namespace AutoVPN
             bool connected = true, consent = false;
             Action whilePrompting = () => { };
             var session = new AdminSession(() => current,
-                action => { prompts++; whilePrompting(); return consent; },
-                (action, state) => { ++submits; return AdminResult.Submitted; }, () => connected);
+                (action, mode) => { prompts++; whilePrompting(); return consent; },
+                (action, state, mode) => { ++submits; return AdminResult.Submitted; }, () => connected);
             Check(session.Handle(Request(1, Command.Reconnect, original)) == AdminResult.Cancelled &&
                 submits == 0, "consent required after elevation");
             bool refused = false;
@@ -210,14 +210,14 @@ namespace AutoVPN
             try
             {
                 File.WriteAllText(config, "# empty");
-                File.WriteAllText(action, @"param($Action, $MonitorId, $OpenConnectId)
-if ($Action -ne 'Reconnect' -or $MonitorId -ne 11 -or $OpenConnectId -ne 22) { exit 1 }
+                File.WriteAllText(action, @"param($Action, $MonitorId, $OpenConnectId, $Transport)
+if ($Action -ne 'Reconnect' -or $MonitorId -ne 11 -or $OpenConnectId -ne 22 -or $Transport -ne 'HttpsOnly') { exit 1 }
 $probe = Join-Path $PSScriptRoot 'probe.ps1'
 $child = Start-Process ""$PSHOME\powershell.exe"" -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('""' + $probe + '""') -WindowStyle Hidden -Wait -PassThru
 exit $child.ExitCode");
                 File.WriteAllText(probe, "if ($env:NTUT_TRAY_RUNTIME -ne ('one' + [char]10 + 'two')) { exit 2 }; exit 0");
                 Environment.SetEnvironmentVariable("NTUT_TRAY_RUNTIME", "one\ntwo");
-                var settings = new VpnServiceClient(root).PowerShell(Command.Reconnect, FakeTunnel());
+                var settings = new VpnServiceClient(root).PowerShell(Command.Reconnect, FakeTunnel(), TransportMode.HttpsOnly);
                 using (var process = Process.Start(settings))
                     Check(process.WaitForExit(15000) && process.ExitCode == 0, "runtime passed through Windows PowerShell");
             }

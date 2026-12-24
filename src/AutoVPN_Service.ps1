@@ -2,7 +2,8 @@
 
 param(
     [switch] $AlreadyElevated,
-    [switch] $TrayMode
+    [switch] $TrayMode,
+    [ValidateSet('EspPreferred','HttpsOnly')] [string] $Transport = 'EspPreferred'
 )
 
 function Test-IsAdministrator {
@@ -25,6 +26,7 @@ function Ensure-Elevation {
 
     $windowStyle = if ($HiddenWindow) { 'Hidden' } else { 'Normal' }
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-AlreadyElevated')
+    $argList += @('-Transport', $Transport)
     Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle $windowStyle -ArgumentList $argList
     exit
 }
@@ -155,7 +157,8 @@ function Start-OpenConnect {
         [string] $Executable,
         [string] $Username,
         [string] $TargetServer,
-        [string] $Protocol = 'gp'
+        [string] $Protocol = 'gp',
+        [ValidateSet('EspPreferred','HttpsOnly')] [string] $Transport = 'EspPreferred'
     )
 
     if ([string]::IsNullOrWhiteSpace($Username) -or $Username -match '[\s"\x00]') {
@@ -164,7 +167,9 @@ function Start-OpenConnect {
 
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $Executable
-    $psi.Arguments = "--protocol=$Protocol --user=$Username --passwd-on-stdin --non-inter $TargetServer"
+    # GlobalProtect uses ESP for UDP. OpenConnect's --no-dtls disables both.
+    $option = if ($Transport -eq 'HttpsOnly') { ' --no-dtls' } else { '' }
+    $psi.Arguments = "--protocol=$Protocol --user=$Username --passwd-on-stdin --non-inter$option $TargetServer"
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -231,6 +236,48 @@ function Start-VpnRouteGuard {
     Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList $arguments -WindowStyle Hidden -PassThru -ErrorAction Stop
 }
 
+# OpenConnect 9.12 (gpst.c, gnutls.c) can replace its HTTPS connection
+# without exiting. Keep only known labels, the gateway endpoint and timer values.
+function Get-OpenConnectEvent {
+    param([string] $Line, [bool] $Connected)
+
+    switch -Regex ($Line) {
+        '^Connected to ((?:[0-9]{1,3}\.){3}[0-9]{1,3}):([0-9]{1,5})$' {
+            $ip = $null
+            $port = [int]$Matches[2]
+            if ([ipaddress]::TryParse($Matches[1], [ref]$ip) -and $ip.IPAddressToString -eq $Matches[1] -and
+                $port -gt 0 -and $port -le 65535) {
+                return "Gateway $($ip.IPAddressToString):$port"
+            }
+        }
+        '^Tunnel timeout \(rekey interval\) is ([0-9]{1,6}) minutes\.$' {
+            return "Tunnel timeout: $($Matches[1]) min"
+        }
+        '^Portal set HIP report interval to ([0-9]{1,6}) minutes\)?\.$' {
+            return "HIP interval: $($Matches[1]) min"
+        }
+        '^Did not receive ESP keys and matching gateway in GlobalProtect config; tunnel will be TLS only\.$' {
+            return 'TLS only'
+        }
+        '^ESP tunnel connected; exiting HTTPS mainloop\.$' { return 'ESP connected' }
+        '^Failed to connect ESP tunnel; using HTTPS instead\.$' { return 'ESP fallback to HTTPS' }
+    }
+    if (-not $Connected) { return }
+
+    switch -Regex ($Line) {
+        '^GlobalProtect HIP check due$' { return 'HIP check due' }
+        '^GlobalProtect rekey due$' { return 'Rekey due' }
+        '^GPST Dead Peer Detection detected dead peer!$' { return 'GPST peer timeout' }
+        '^ESP detected dead peer$' { return 'ESP peer timeout' }
+        '^Read error on SSL session:' { return 'TLS read error' }
+        '^Write error on SSL session:' { return 'TLS write error' }
+        '^Connected to HTTPS on .+ with ciphersuite ' { return 'HTTPS connected' }
+        '^Gateway disconnected immediately after GET-tunnel request\.$' { return 'Gateway closed tunnel request' }
+        '^Error fetching GET-tunnel HTTPS response\.$' { return 'Tunnel response error' }
+        '^Reconnect failed$' { return 'Reconnect failed' }
+    }
+}
+
 function Wait-VpnSession {
     param(
         [System.Diagnostics.Process] $Process,
@@ -276,6 +323,12 @@ function Wait-VpnSession {
                 Write-Log 'Authentication failed or additional input required. No retry.'
                 return $false
             }
+            $diagnostic = Get-OpenConnectEvent -Line $line -Connected $connected
+            if ($diagnostic) {
+                # A busy log file must not end a healthy VPN session.
+                try { Write-Log "OpenConnect event: $diagnostic" -ErrorAction Stop }
+                catch { Write-Warning 'Could not write OpenConnect diagnostic event.' }
+            }
             if (-not $connected -and $line -match '^Configured as (?<address>[0-9a-f:.]+).*?, with SSL') {
                 $address = $Matches.address
                 $connected = $true
@@ -310,7 +363,8 @@ function Monitor-OpenConnect {
         [pscredential] $Credential,
         [string] $TargetServer,
         [string] $StatusScript,
-        [string] $Protocol = 'gp'
+        [string] $Protocol = 'gp',
+        [ValidateSet('EspPreferred','HttpsOnly')] [string] $Transport = 'EspPreferred'
     )
 
     if (Get-Process -Name openconnect -ErrorAction SilentlyContinue) {
@@ -327,7 +381,8 @@ function Monitor-OpenConnect {
             return $false
         }
         Write-Log "Attempting to connect to $TargetServer ..."
-        $proc = (Start-OpenConnect -Executable $Executable -Username $Credential.UserName -TargetServer $TargetServer -Protocol $Protocol).Process
+        Write-Log "VPN transport mode: $Transport"
+        $proc = (Start-OpenConnect -Executable $Executable -Username $Credential.UserName -TargetServer $TargetServer -Protocol $Protocol -Transport $Transport).Process
         Send-PasswordToProcess -Process $proc -Password $Credential.Password
         return Wait-VpnSession -Process $proc -StatusScript $StatusScript -Baseline $baseline
     } catch {
@@ -424,6 +479,7 @@ function Start-VpnService {
             TargetServer = $Server
             StatusScript = Join-Path $ScriptRoot 'Check_VPN_Status.ps1'
             Protocol = $Protocol
+            Transport = $Transport
         }
         $delay = Get-VpnConfig -ConfigKey 'ReconnectDelay' -RootDir $RootDir
         while (Monitor-OpenConnect @session) {

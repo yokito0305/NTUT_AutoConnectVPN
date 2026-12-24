@@ -193,6 +193,51 @@ Describe 'VPN route guard handoff' {
     }
 }
 
+Describe 'OpenConnect diagnostic classification' {
+    It 'accepts only a numeric VPN gateway and a valid port' {
+        Get-OpenConnectEvent 'Connected to 192.0.2.10:443' $false | Should Be 'Gateway 192.0.2.10:443'
+        $events = @(
+            Get-OpenConnectEvent 'Connected to 999.1.1.1:443' $false
+            Get-OpenConnectEvent 'Connected to 192.0.2.10:0' $false
+            Get-OpenConnectEvent 'Connected to 192.0.2.10:99999' $false
+            Get-OpenConnectEvent 'Connected to 192.0.2.10:443?secret' $true
+            Get-OpenConnectEvent 'Connected to user:pass@host:443' $true
+        )
+        $events.Count | Should Be 0
+    }
+
+    It 'distinguishes tunnel transport and timer events from connection errors' {
+        $cases = @{
+            'Did not receive ESP keys and matching gateway in GlobalProtect config; tunnel will be TLS only.' = 'TLS only'
+            'ESP tunnel connected; exiting HTTPS mainloop.' = 'ESP connected'
+            'Failed to connect ESP tunnel; using HTTPS instead.' = 'ESP fallback to HTTPS'
+            'ESP detected dead peer' = 'ESP peer timeout'
+            'GPST Dead Peer Detection detected dead peer!' = 'GPST peer timeout'
+            'GlobalProtect HIP check due' = 'HIP check due'
+            'GlobalProtect rekey due' = 'Rekey due'
+            'Read error on SSL session: private detail' = 'TLS read error'
+            'Write error on SSL session: private detail' = 'TLS write error'
+            'Gateway disconnected immediately after GET-tunnel request.' = 'Gateway closed tunnel request'
+            'Error fetching GET-tunnel HTTPS response.' = 'Tunnel response error'
+            'Reconnect failed' = 'Reconnect failed'
+        }
+        foreach ($entry in $cases.GetEnumerator()) {
+            Get-OpenConnectEvent $entry.Key $true | Should Be $entry.Value
+        }
+    }
+
+    It 'ignores login handshakes, unrecognized lines and malformed timers' {
+        $events = @(
+            Get-OpenConnectEvent 'Connected to HTTPS on private.host with ciphersuite private' $false
+            Get-OpenConnectEvent 'POST /ssl-vpn/login.esp?authcookie=secret' $true
+            Get-OpenConnectEvent 'Tunnel timeout (rekey interval) is 180 minutes. secret' $true
+            Get-OpenConnectEvent 'Portal set HIP report interval to 1234567 minutes).' $false
+            Get-OpenConnectEvent 'GlobalProtect rekey due secret' $true
+        )
+        $events.Count | Should Be 0
+    }
+}
+
 Describe 'AutoVPN_Service offline login safety' {
     # A local byte sink, never the actual VPN executable. No network APIs.
     $stub = Join-Path $TestDrive 'stdin-probe.exe'
@@ -206,6 +251,20 @@ class StdinProbe {
         Console.OpenStandardInput().CopyTo(data);
         Console.WriteLine(BitConverter.ToString(data.ToArray()));
         switch (args[args.Length - 1]) {
+            case "transport.invalid":
+                Console.WriteLine(String.Join(" ", args));
+                break;
+            case "diagnostics.invalid":
+                Console.Error.WriteLine("Portal set HIP report interval to 60 minutes).");
+                Console.Error.WriteLine("Tunnel timeout (rekey interval) is 180 minutes.");
+                Console.Error.WriteLine("Connected to HTTPS on private.host with ciphersuite private");
+                Console.Error.WriteLine("Configured as 192.0.2.1, with SSL connected");
+                Console.Error.WriteLine("GlobalProtect HIP check due");
+                Console.Error.WriteLine("Read error on SSL session: private detail");
+                Console.Error.WriteLine("GlobalProtect rekey due");
+                Console.Error.WriteLine("Connected to HTTPS on private.host with ciphersuite private");
+                Console.Error.WriteLine("POST /ssl-vpn/login.esp?authcookie=secret");
+                break;
             case "late.invalid":
                 Thread.Sleep(3200);
                 Console.Error.WriteLine("Unexpected 512 result from server");
@@ -235,6 +294,27 @@ class StdinProbe {
         Mock Start-VpnRouteGuard {}
         Mock Get-VpnRouteBaseline { @() }
         Mock Get-Process { @() }
+    }
+
+    It 'passes only the selected transport to the real argument parser of the offline stub' {
+        foreach ($mode in 'EspPreferred','HttpsOnly') {
+            $p = (Start-OpenConnect $stub dummy transport.invalid -Transport $mode).Process
+            try {
+                Send-PasswordToProcess $p $secret
+                $p.WaitForExit(3000) | Should Be $true
+                $null = $p.StandardOutput.ReadLine()
+                $flag = if ($mode -eq 'HttpsOnly') { ' --no-dtls' } else { '' }
+                $p.StandardOutput.ReadLine() | Should Be "--protocol=gp --user=dummy --passwd-on-stdin --non-inter$flag transport.invalid"
+            } finally { $p.Dispose() }
+        }
+        { Start-OpenConnect $stub dummy transport.invalid -Transport 'HttpsOnly --bad' } | Should Throw
+    }
+
+    It 'passes the chosen policy through the monitor and logs it before the tunnel marker' {
+        Mock Start-OpenConnect { throw 'stop before login' } -ParameterFilter { $TargetServer -eq 'transport.invalid' }
+        Monitor-OpenConnect $stub $dummy transport.invalid '' -Transport HttpsOnly | Should Be $false
+        Assert-MockCalled Start-OpenConnect -Times 1 -Exactly -Scope It -ParameterFilter { $Transport -eq 'HttpsOnly' }
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'VPN transport mode: HttpsOnly' }
     }
 
     It 'writes one UTF-8 line without a BOM and restores the original console encoding' {
@@ -289,6 +369,35 @@ class StdinProbe {
         Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'Session authentication will expire at Wed Apr  1 12:00:00 2026' }
         Assert-MockCalled Write-Log -Times 0 -Exactly -Scope It -ParameterFilter { $Message -like '*unexpected payload*' }
         Assert-MockCalled Start-VpnRouteGuard -Times 1 -Exactly -Scope It -ParameterFilter { "$TunnelAddress" -eq '192.0.2.1' }
+    }
+
+    It 'logs only safe events during internal reconnects without restarting the route guard' {
+        $p = (Start-OpenConnect $stub dummy diagnostics.invalid).Process
+        try {
+            Send-PasswordToProcess $p $secret
+            Wait-VpnSession $p '' -StableSeconds 0 | Should Be $true
+        } finally { $p.Dispose() }
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'OpenConnect event: HIP interval: 60 min' }
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'OpenConnect event: Tunnel timeout: 180 min' }
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'OpenConnect event: HIP check due' }
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'OpenConnect event: TLS read error' }
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'OpenConnect event: Rekey due' }
+        Assert-MockCalled Write-Log -Times 1 -Exactly -Scope It -ParameterFilter { $Message -eq 'OpenConnect event: HTTPS connected' }
+        Assert-MockCalled Write-Log -Times 0 -Exactly -Scope It -ParameterFilter { $Message -match 'private|secret|authcookie|192\.0\.2\.1|41-7A' }
+        Assert-MockCalled Start-VpnRouteGuard -Times 1 -Exactly -Scope It
+        Assert-MockCalled Show-StatusWindow -Times 1 -Exactly -Scope It
+    }
+
+    It 'keeps monitoring when diagnostic logging fails' {
+        Mock Write-Log { throw 'simulated write failure' } -ParameterFilter { $Message -like 'OpenConnect event:*' }
+        Mock Write-Warning {}
+        $p = (Start-OpenConnect $stub dummy diagnostics.invalid).Process
+        try {
+            Send-PasswordToProcess $p $secret
+            Wait-VpnSession $p '' -StableSeconds 0 | Should Be $true
+        } finally { $p.Dispose() }
+        Assert-MockCalled Write-Warning -Times 6 -Exactly -Scope It
+        Assert-MockCalled Start-VpnRouteGuard -Times 1 -Exactly -Scope It
     }
 
     It 'disables reconnect on route guard failure even after a stable connection' {
@@ -370,6 +479,7 @@ class StdinProbe {
     }
 
     It 'stops after the first failed reconnect following a stable session' {
+        $Transport = 'HttpsOnly'
         $PidFile = Join-Path $TestDrive 'reconnect.pid'
         $WorkDir = $TestDrive
         $OpenConnectExe = $stub
@@ -383,6 +493,7 @@ class StdinProbe {
         Push-Location
         try { Start-VpnService } finally { Pop-Location }
         Assert-MockCalled Monitor-OpenConnect -Times 2 -Exactly -Scope It
+        Assert-MockCalled Monitor-OpenConnect -Times 2 -Exactly -Scope It -ParameterFilter { $Transport -eq 'HttpsOnly' }
         Assert-MockCalled Start-Sleep -Times 1 -Exactly -Scope It
         Test-Path $PidFile | Should Be $false
     }

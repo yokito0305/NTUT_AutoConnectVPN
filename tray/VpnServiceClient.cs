@@ -21,6 +21,7 @@ namespace AutoVPN
         internal string CredentialFile { get { return credentialPath; } }
         internal readonly bool MissingConfig;
         internal readonly string ConfigDigest;
+        internal readonly string Server;
         internal VpnServiceClient(string root, bool removalOnly = false)
         {
             this.root = root;
@@ -39,12 +40,19 @@ namespace AutoVPN
             pidPath = FilePath(config, "PidFileName", "vpn_service.pid");
             logPath = FilePath(config, "LogFileName", "vpn_history.log");
             credentialPath = FilePath(config, "CredentialFileName", "vpn_cred.xml");
+            var server = Setting(config, "VpnServer");
+            Server = Uri.CheckHostName(server) != UriHostNameType.Unknown ? server : "未提供";
+        }
+
+        private static string Setting(string config, string key)
+        {
+            var m = Regex.Match(config, @"(?im)^\s*\$global:Config_" + key + "\\s*=\\s*['\"]([^'\"\\r\\n]+)['\"]");
+            return m.Success ? m.Groups[1].Value : null;
         }
 
         private string FilePath(string config, string key, string fallback)
         {
-            var m = Regex.Match(config, @"(?im)^\s*\$global:Config_" + key + "\\s*=\\s*['\"]([^'\"\\r\\n]+)['\"]");
-            string name = m.Success ? m.Groups[1].Value : fallback;
+            string name = Setting(config, key) ?? fallback;
             if (name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 name.Trim() != name || name.EndsWith(".")) throw new InvalidDataException("請檢查設定檔中的 " + key);
             return Path.Combine(root, name);
@@ -133,7 +141,7 @@ namespace AutoVPN
                 if (child == null) throw new InvalidOperationException("無法開啟帳密設定。");
         }
 
-        internal ProcessStartInfo PowerShell(Command action, Session current)
+        internal ProcessStartInfo PowerShell(Command action, Session current, TransportMode mode = TransportMode.EspPreferred)
         {
             bool settings = action == Command.Credentials;
             if (!settings && (!AdminRequest.IsAdminAction(action) || !Allowed(action, current)))
@@ -149,6 +157,8 @@ namespace AutoVPN
                 args += " -MonitorId " + current.MonitorId + " -OpenConnectId " + current.ClientId +
                     " -MonitorTicks " + current.MonitorTicks + " -ClientTicks " + current.ClientTicks;
             else if (!settings) args += " -Action " + action + " -MonitorId " + current.MonitorId + " -OpenConnectId " + current.ClientId;
+            if (AdminRequest.LogsIn(action))
+                args += mode == TransportMode.HttpsOnly ? " -Transport HttpsOnly" : " -Transport EspPreferred";
             return new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), args)
             {
                 UseShellExecute = true,
@@ -158,7 +168,7 @@ namespace AutoVPN
         }
 
         // Only called from the administrator process after its own confirmation.
-        internal AdminResult Submit(Command action, Session current)
+        internal AdminResult Submit(Command action, Session current, TransportMode mode)
         {
             if (!AdminPipe.IsAdmin() || !AdminRequest.IsAdminAction(action)) throw new UnauthorizedAccessException();
             using (var package = new RuntimePackage())
@@ -171,7 +181,7 @@ namespace AutoVPN
 
                 // Only this process and its children see the embedded checksums.
                 Environment.SetEnvironmentVariable("NTUT_TRAY_RUNTIME", String.Join("\n", files));
-                using (var child = Process.Start(PowerShell(action, current)))
+                using (var child = Process.Start(PowerShell(action, current, mode)))
                 {
                     if (child == null) return AdminResult.Failed;
                     // Connect and Repair may run for the lifetime of the tunnel. Stop and

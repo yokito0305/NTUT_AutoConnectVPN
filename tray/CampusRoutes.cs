@@ -143,6 +143,7 @@ namespace AutoVPN
             }
             if (binding == null || (session.RouteIndex != 0 && !networks.SetEquals(session.Networks)))
                 return session.Repairs.Length > 0 ? RouteState.Error : RouteState.Pending;
+            session.Tunnel.Address = binding.Source;
             if (missing.Count > 0) return RouteState.Error;
             if (uncertain) return RouteState.Pending;
             return session.Repairs.Length > 0 ? RouteState.Repaired : RouteState.Normal;

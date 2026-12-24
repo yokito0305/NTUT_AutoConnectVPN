@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)] [ValidateSet('Disconnect','Reconnect','Repair')] [string] $Action,
     [Parameter(Mandatory)] [ValidateRange(1,2147483647)] [int] $MonitorId,
-    [Parameter(Mandatory)] [ValidateRange(1,2147483647)] [int] $OpenConnectId
+    [Parameter(Mandatory)] [ValidateRange(1,2147483647)] [int] $OpenConnectId,
+    [ValidateSet('EspPreferred','HttpsOnly')] [string] $Transport = 'EspPreferred'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,7 +71,7 @@ try {
         if ((Test-Path $pidPath) -or (Get-Process -Name openconnect -ErrorAction SilentlyContinue)) {
             throw 'Another connection already exists.'
         }
-        Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $servicePath + '"'),'-AlreadyElevated','-TrayMode' -WindowStyle Hidden
+        Start-Process -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $servicePath + '"'),'-AlreadyElevated','-TrayMode','-Transport',$Transport -WindowStyle Hidden
     }
 } catch {
     Write-Log ("Tray action $Action cancelled: " + $_.Exception.Message)

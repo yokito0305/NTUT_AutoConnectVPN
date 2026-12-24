@@ -6,7 +6,9 @@
 
 > **VPN 帳密輸錯 3 次會鎖定帳號，反覆重試可能讓鎖定延長至數小時。** 請停止所有裝置上的自動重試。[北科大計網中心](https://cnc.ntut.edu.tw/p/404-1004-61679.php?Lang=zh-tw)說明，鎖定期間每次嘗試登入都會重新計時，即使密碼正確也一樣。請從最後一次嘗試起至少等滿 1 小時，確認帳密後再登入。
 
-![AutoVPN 系統匣面板示意，顯示倒數、預估到期時間與路由狀態](docs/autovpn-tray.png)
+![AutoVPN 系統匣面板示意，顯示下次連線模式、目前傳輸、校網路由與事件紀錄](docs/autovpn-tray.png)
+
+上圖為目前原始碼的模擬畫面。連線模式和詳細資訊尚未包含在 v1.3.0 的下載檔中。自行編譯請見[開發與測試](#開發與測試)。
 
 ## v1.3.0 更新重點
 
@@ -76,6 +78,27 @@ cd NTUT_AutoConnectVPN
 - **結束系統匣**會保留 VPN。開啟面板、定時檢查和到期提醒都不會送出帳密或觸發重連。背景服務的斷線處理仍依下方規則執行。使用 BAT 啟動時仍會顯示原本的狀態視窗。
 
 面板以 Segoe UI Semibold 顯示時間，中文使用微軟正黑體。倒數與到期時間並排顯示，方便快速查看。若校內服務無法使用，可從右鍵選單選「檢查並修復路由」，這項操作只處理現有隧道，不會重新登入。
+
+### 選擇連線模式
+
+左鍵點盾牌，按「連線」或「重新連線」右邊的箭頭（也可按 Alt + ↓），選擇下次啟動的模式。右鍵選單也有「下次連線模式」。選擇會立即存到同一資料夾的 `AutoVPN.ini`，不會登入或中斷目前的 VPN。要讓目前的連線切換模式，請先儲存遠端工作，再按「重新連線」並確認模式。
+
+| 選項 | 行為 |
+| --- | --- |
+| ESP 優先（預設） | OpenConnect 優先使用 ESP / UDP，無法建立時可改走 HTTPS。更新 VPN 金鑰時可能再次嘗試 ESP。 |
+| 僅 HTTPS（連線不穩時建議使用） | 加入 [OpenConnect 官方支援的 `--no-dtls`](https://www.infradead.org/openconnect/globalprotect.html)，讓 GlobalProtect 全程使用 HTTPS / TCP。仍會更新金鑰，無法保證不中斷，丟包時串流延遲也可能增加。 |
+
+系統匣及 `Start_VPN.bat` 都會讀取上次儲存的選擇。背景監控自行重連時會沿用該次服務啟動時的模式。自動切換至 HTTPS 不會改寫你的偏好。
+
+### 詳細連線資訊
+
+按「詳細連線資訊」可查看 VPN 閘道、隧道 IP、啟動模式、目前傳輸和路由。「全部紀錄」可翻閱最近一次連線嘗試的已辨識事件。未連線時，主面板會縮短，按「上次連線資訊」可回顧紀錄，不顯示過期的即時路由。
+
+詳細資訊固定在主面板右側展開，開合時主面板留在原位。如果部分資訊超出螢幕，按住任一面板的標題、文字或空白處往左拖，即可移動整組視窗。按主面板的「收合連線資訊」、詳細資訊右上角的 × 或 Esc 即可收合。系統匣執行期間，在同一螢幕重新開啟面板會沿用拖曳後的位置。
+
+「目前傳輸」依 OpenConnect 的隧道事件判讀，資料不足時顯示「待確認」。若原本選了 ESP 優先，後來因 ESP 連線失敗而改走 HTTPS，主面板會標示「自動切換」。
+
+「校網路由」顯示 VPN 的分流網段、介面索引和選路狀態。系統匣只依分流網段檢查本機路由，無須指定應用程式或遠端主機。若要排查某台主機的連線問題，可[手動查詢該 IP 的路由](#手動查詢主機路由)。
 
 ### 管理員權限
 
@@ -158,6 +181,20 @@ cd NTUT_AutoConnectVPN
 
 重連延遲可在 [config/config.ps1](config/config.ps1) 的 `Config_ReconnectDelaySeconds` 調整。調整延遲不會讓登入失敗觸發重試。
 
+### 排查串流短暫中斷
+
+即使 OpenConnect 程序一直在執行，底層連線仍可能重建。請在 `vpn_history.log` 找到中斷前後的 `OpenConnect event`，用本機時間比對串流紀錄。診斷會記錄啟動模式、已辨識的事件、閘道 IPv4 與連接埠及計時設定，不保存 OpenConnect 原始輸出。
+
+| 事件 | 如何判讀 |
+|---|---|
+| `Tunnel timeout`、`HIP interval` | 伺服器下發的隧道逾時及主機狀態檢查間隔，單位為分鐘。與帳號驗證到期時間分開判讀。 |
+| `HIP check due`、`Rekey due` | 到了主機狀態檢查或換鑰時間。[OpenConnect 9.12](https://gitlab.com/openconnect/openconnect/-/blob/v9.12/gpst.c) 在 HTTPS 模式下可能因此重建連線。 |
+| `GPST peer timeout`、`ESP peer timeout` | 對端未按時回應。單憑這筆紀錄無法判定是哪一段網路出問題。 |
+| `TLS read error`、`TLS write error`、`Reconnect failed` | 加密連線讀寫或內部重連失敗。 |
+| `HTTPS connected` | 隧道首次建立後又有 HTTPS 連線建立，可能是控制請求。仍需比對串流主機恢復時間。 |
+
+這些事件不會觸發 AutoVPN 額外登入或修復路由。若 OpenConnect 未輸出相符的英文訊息，日誌可能沒有對應事件。
+
 ## Windows 校網路由
 
 部分 Windows 電腦在建立隧道後，仍會將校網流量送往原本的預設閘道。服務會依 OpenConnect 回報的 IPv4 位址辨識 VPN 介面，查看該介面上以隧道自身位址為下一跳的分流路由。選路檢查只查詢 Windows 路由表，不會連線到任何指定的校內主機。
@@ -201,7 +238,9 @@ cd NTUT_AutoConnectVPN
 
 在本次 Windows 實測中，校網的 `/16` 路由已存在，Windows 仍選擇家用網路。沿用同一條 VPN 隧道，加入兩條 `/17` 直連路由後，已確認可登入校內 SSH 主機。這項修正不需要把個人主機位址寫進腳本。
 
-如需確認自己的連線路徑，在 PowerShell 執行以下指令並輸入目標主機的 IPv4 位址。檢查 `InterfaceAlias` 和 `DestinationPrefix` 是否指向預期的 VPN 介面與校網網段。指令只查詢本機路由，不會重新登入。
+### 手動查詢主機路由
+
+如需確認 Windows 會選擇哪條路徑，在 PowerShell 執行以下指令並輸入目標主機的 IPv4 位址。檢查 `InterfaceAlias` 和 `DestinationPrefix` 是否指向預期的 VPN 介面與校網網段。[Find-NetRoute](https://learn.microsoft.com/en-us/powershell/module/nettcpip/find-netroute) 只查詢路由，不會重新登入 VPN 或將主機位址寫入 AutoVPN 設定。
 
 ```powershell
 $target = Read-Host '請輸入校內主機的 IPv4 位址'
@@ -236,7 +275,7 @@ Get-Content .\vpn_history.log -Tail 15
 
 - `vpn_cred.xml` 包含帳號和加密後的密碼。請在同一台電腦上使用相同的 Windows 帳戶。更換電腦或帳戶時請重新設定。
 - `vpn_history.log` 記錄連線狀態。回報問題時只附必要的片段，先遮蔽帳號、主機名稱和其他識別資訊。
-- `AutoVPN.ini` 存放系統匣的提醒、預估時限和圖示偏好，不含帳密。
+- `AutoVPN.ini` 存放提醒、預估時限、圖示偏好和下次連線模式（`transport=EspPreferred` 或 `transport=HttpsOnly`），不含帳密。新版會忽略舊版的主機位址，下一次儲存偏好時會移除該欄位。
 - 請勿上傳憑證、密碼或完整的驗證流量。
 
 ## 開發與測試

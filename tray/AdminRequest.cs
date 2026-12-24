@@ -17,13 +17,18 @@ namespace AutoVPN
         internal const int CooldownSeconds = 15;
         internal readonly long Number;
         internal readonly Command Action;
+        internal readonly TransportMode Mode;
         private readonly Session expected;
         private readonly long issued;
 
-        internal AdminRequest(long number, Command action, Session expected, long issued)
+        internal AdminRequest(long number, Command action, Session expected, long issued,
+            TransportMode mode = TransportMode.EspPreferred)
         {
+            if (mode != TransportMode.EspPreferred && (mode != TransportMode.HttpsOnly || !LogsIn(action)))
+                throw new InvalidDataException("無效的連線模式。");
             Number = number;
             Action = action;
+            Mode = mode;
             this.expected = expected;
             this.issued = issued;
         }
@@ -56,6 +61,7 @@ namespace AutoVPN
             output.Write(Number);
             output.Write(issued);
             output.Write((byte)Action);
+            output.Write((byte)Mode);
             output.Write((byte)expected.State);
             output.Write(expected.MonitorId);
             output.Write(expected.ClientId);
@@ -70,26 +76,27 @@ namespace AutoVPN
         {
             long number = input.ReadInt64(), issued = input.ReadInt64();
             var action = (Command)input.ReadByte();
+            var mode = (TransportMode)input.ReadByte();
             var expected = new Session {
                 State = (State)input.ReadByte(), MonitorId = input.ReadInt32(), ClientId = input.ReadInt32(),
                 Started = new DateTime(input.ReadInt64()), LastAttempt = new DateTime(input.ReadInt64()),
                 MonitorTicks = input.ReadInt64(), ClientTicks = input.ReadInt64()
             };
-            return new AdminRequest(number, action, expected, issued);
+            return new AdminRequest(number, action, expected, issued, mode);
         }
     }
 
     internal sealed class AdminSession
     {
         private readonly Func<Session> snapshot;
-        private readonly Func<Command, bool> confirm;
-        private readonly Func<Command, Session, AdminResult> submit;
+        private readonly Func<Command, TransportMode, bool> confirm;
+        private readonly Func<Command, Session, TransportMode, AdminResult> submit;
         private readonly Func<bool> connected;
         private long lastRequest;
         private DateTime cooldown;
 
-        internal AdminSession(Func<Session> snapshot, Func<Command, bool> confirm,
-            Func<Command, Session, AdminResult> submit, Func<bool> connected)
+        internal AdminSession(Func<Session> snapshot, Func<Command, TransportMode, bool> confirm,
+            Func<Command, Session, TransportMode, AdminResult> submit, Func<bool> connected)
         {
             this.snapshot = snapshot;
             this.confirm = confirm;
@@ -105,13 +112,13 @@ namespace AutoVPN
             if (!request.ValidAt(DateTime.UtcNow) || !connected()) return AdminResult.Expired;
             if (DateTime.UtcNow < cooldown) return AdminResult.Cooldown;
             if (!request.Matches(snapshot())) return AdminResult.Changed;
-            if (!confirm(request.Action)) return AdminResult.Cancelled;
+            if (!confirm(request.Action, request.Mode)) return AdminResult.Cancelled;
 
             // Never trust the tray's PIDs or the state from before UAC / confirmation.
             Session current = snapshot();
             if (!request.Matches(current)) return AdminResult.Changed;
             if (!request.ValidAt(DateTime.UtcNow) || !connected()) return AdminResult.Expired;
-            var result = submit(request.Action, current);
+            var result = submit(request.Action, current, request.Mode);
             if (AdminRequest.LogsIn(request.Action) &&
                 (result == AdminResult.Submitted || result == AdminResult.Uncertain || result == AdminResult.Failed))
                 cooldown = DateTime.UtcNow.AddSeconds(AdminRequest.CooldownSeconds);

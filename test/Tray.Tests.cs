@@ -88,6 +88,13 @@ namespace AutoVPN
             Func<RouteState> assess = () => CampusRoutes.Assess(session, parents, find);
             session.Routing = assess();
             Check(session.Route == "正常", "both paths use the assigned address");
+            var checkedAddresses = new System.Collections.Generic.List<string>();
+            CampusRoutes.Assess(session, parents, address => {
+                checkedAddresses.Add(address);
+                return find(address);
+            });
+            Check(checkedAddresses.SequenceEqual(samples.Select(sample => sample.Value)),
+                "check only addresses derived from the VPN network");
             second.NextHop = "192.0.2.8";
             session.Routing = assess();
             Check(session.Route == "待確認" && !session.RouteError, "old next hop on the right interface");
@@ -206,11 +213,17 @@ namespace AutoVPN
                 Application.SetCompatibleTextRenderingDefault(false);
                 var session = Offline();
                 RouteTests();
+                TransportTests(args[0]);
                 StartupTests();
                 RemovalTests();
                 Console.WriteLine("Removal checks passed.");
                 AdminTests(args[0]);
                 var now = session.Started.AddMinutes(61);
+                if (args[1] != "live")
+                {
+                    session = SampleChannel();
+                    now = session.Started.AddHours(2).AddMinutes(42).AddSeconds(10);
+                }
                 Console.WriteLine("Offline checks passed: " + passed);
                 if (args[1] == "live")
                 {
@@ -238,15 +251,29 @@ namespace AutoVPN
                         Check(samples >= 2 && status == session.Routing, "live route checks agree");
                     }
                 }
-                using (var view = new Dashboard(c => { throw new Exception("Unexpected command"); }, p => {}))
-                using (var bitmap = new Bitmap(view.Width, view.Height))
+                using (var view = new Dashboard(c => { throw new Exception("Unexpected command"); }, p => {},
+                    "vpn.ntut.edu.tw", m => {}))
                 {
                     view.RefreshSession(session, now, 4, 5, false);
                     view.Opacity = 0;
                     view.Location = new Point(-30000, -30000);
                     view.Show();
-                    view.DrawToBitmap(bitmap, view.ClientRectangle);
-                    if (args.Length > 2 && args[2].Length > 0) bitmap.Save(args[2], ImageFormat.Png);
+                    if (args.Length > 2 && args[2].Length > 0) view.Expand(true);
+                    using (var bitmap = new Bitmap(view.Width, view.Height))
+                    {
+                        view.DrawToBitmap(bitmap, view.ClientRectangle);
+                        if (args.Length > 2 && args[2].Length > 0)
+                        {
+                            // DrawToBitmap ignores the window region between the two panes.
+                            using (var g = Graphics.FromImage(bitmap))
+                            {
+                                g.ExcludeClip(view.Region);
+                                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                                g.FillRectangle(Brushes.Transparent, view.ClientRectangle);
+                            }
+                            bitmap.Save(args[2], ImageFormat.Png);
+                        }
+                    }
                 }
                 Console.WriteLine("Dashboard render passed.");
                 return 0;

@@ -185,11 +185,11 @@ namespace AutoVPN
                         apply.Enabled && apply.Bounds == before, "long path wraps without displacing actions " + dpi);
                     Check(actions.All(b => TextRenderer.MeasureText(b.Text, b.Font).Width <= b.Width) &&
                         options.All(r => !String.IsNullOrEmpty(r.AccessibleDescription)), "legible actions " + dpi);
-                    using (var hint = new Font("Microsoft JhengHei UI", (int)Math.Round(14 * dpi / 96f),
+                    using (var hint = new Font("Microsoft JhengHei UI", (int)Math.Round(ConnectionPane.WarningFontSize * dpi / 96f),
                         FontStyle.Regular, GraphicsUnit.Pixel))
                         Check(new[] { TrayText.LockoutWarning, TrayText.LockoutRetry }.All(line =>
                             TextRenderer.MeasureText(line, hint, Size.Empty, TextFormatFlags.SingleLine |
-                                TextFormatFlags.NoPadding).Width <= 312 * dpi / 96), "complete warning " + dpi);
+                                TextFormatFlags.NoPadding).Width <= ConnectionPane.OfflineTextWidth * dpi / 96), "complete warning " + dpi);
                     dialog.Size = dialog.MinimumSize;
                     var compact = dialog.RectangleToScreen(dialog.ClientRectangle);
                     Check(actions.All(b => compact.Contains(b.RectangleToScreen(b.ClientRectangle))) &&

@@ -14,6 +14,7 @@ namespace AutoVPN
         internal long MonitorTicks, ClientTicks;
         internal DateTime Started, LastAttempt;
         internal DateTime? Expires;
+        internal TunnelInfo Tunnel = new TunnelInfo();
         internal RouteState Routing = RouteState.Pending;
         internal int RouteIndex;
         internal string[] Networks = new string[0];
@@ -63,6 +64,7 @@ namespace AutoVPN
                     result.LastAttempt = when;
                     if (message.StartsWith("===")) active = message.Contains("Service PID: " + monitor + ")");
                     established = failed = false;
+                    result.Tunnel = new TunnelInfo();
                     result.Expires = null;
                     result.Routing = RouteState.Pending;
                     result.RouteIndex = 0;
@@ -117,6 +119,7 @@ namespace AutoVPN
                 else if (message.StartsWith("No eligible split route")) result.Routing = RouteState.Pending;
                 else if (message.StartsWith("Route check failed") || message.StartsWith("Could not start route"))
                     result.Routing = RouteState.Error;
+                result.Tunnel.Record(when, message);
             }
             if (client != 0 && (!active || monitor == 0 || (established && result.Started.AddSeconds(2) < clientStart)))
             {

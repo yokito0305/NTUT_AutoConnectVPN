@@ -45,13 +45,13 @@ namespace AutoVPN
         }
 
         // This dialog runs on the privileged desktop process, never on the IPC caller's behalf.
-        private static bool Confirm(Command action)
+        private static bool Confirm(Command action, TransportMode mode)
         {
             string question;
             switch (action)
             {
-                case Command.Connect: question = "使用已儲存的帳密連線？"; break;
-                case Command.Reconnect: question = "中斷目前的 VPN 並重新登入？SSH 和遠端桌面會中斷。"; break;
+                case Command.Connect: question = "使用已儲存的帳密，以「" + mode.Label() + "」連線？"; break;
+                case Command.Reconnect: question = "以「" + mode.Label() + "」重新連線？\nVPN 上的串流、SSH 和遠端桌面會中斷。"; break;
                 case Command.Disconnect: question = "確定要中斷目前的 VPN？"; break;
                 case Command.Repair: question = "檢查並修復目前 VPN 的暫時路由？此操作不會登入。"; break;
                 case Command.PrepareRemoval:

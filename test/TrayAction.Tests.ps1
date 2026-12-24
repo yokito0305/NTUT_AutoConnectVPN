@@ -43,7 +43,8 @@ function Get-CimInstance($ClassName,$Filter) {
 function Start-Sleep($Seconds) {}
 function Start-Process($FilePath,$ArgumentList,$WindowStyle) {
     if ($ArgumentList -notcontains '-TrayMode') { throw 'Missing tray flag' }
-    $events.Add('start')
+    if ($ArgumentList[-2] -ne '-Transport') { throw 'Missing mode' }
+    $events.Add('start ' + $ArgumentList[-1])
 }
 function Get-NetRoute($AddressFamily,$PolicyStore) {
     [pscustomobject]@{ InterfaceIndex = 9; Protocol = 'NetMgmt'; NextHop = '192.0.2.1'; DestinationPrefix = '10.0.0.0/8' }
@@ -68,7 +69,17 @@ function Get-NetIPAddress($AddressFamily,$AddressState) {
 
     It 'issues one start for a confirmed reconnect' {
         & $entry Reconnect 111 222
-        ($events -join ',') | Should Be 'stop powershell,stop openconnect,cleanup,start'
+        ($events -join ',') | Should Be 'stop powershell,stop openconnect,cleanup,start EspPreferred'
+    }
+
+    It 'passes HTTPS only to the new monitor after cleanup' {
+        & $entry Reconnect 111 222 -Transport HttpsOnly
+        ($events -join ',') | Should Be 'stop powershell,stop openconnect,cleanup,start HttpsOnly'
+    }
+
+    It 'rejects an unsupported mode before touching the current session' {
+        { & $entry Reconnect 111 222 -Transport 'HttpsOnly --bad' } | Should Throw
+        $events.Count | Should Be 0
     }
 
     It 'preserves the existing session when the current user cannot read the credential' {
