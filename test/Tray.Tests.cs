@@ -81,13 +81,18 @@ namespace AutoVPN
             Check(!CampusRoutes.Samples("0.0.0.0/0").Any() && !CampusRoutes.Samples("192.0.2.9/32").Any(),
                 "ignore default and host routes");
             var session = new Session { RouteIndex = 21, Networks = new[] { network } };
-            var parents = new[] { new CampusRoutes.Path { Index = 21, Source = local, Prefix = network } };
+            var parents = new[] { new CampusRoutes.Path { Index = 21, InterfaceAlias = "區域連線", Source = local, Prefix = network } };
             var first = new CampusRoutes.Path { Index = 21, Source = local, Prefix = network, NextHop = local };
             var second = new CampusRoutes.Path { Index = 21, Source = local, Prefix = network, NextHop = local };
             Func<string, CampusRoutes.Path> find = sample => sample == samples[0].Value ? first : second;
             Func<RouteState> assess = () => CampusRoutes.Assess(session, parents, find);
             session.Routing = assess();
             Check(session.Route == "正常", "both paths use the assigned address");
+            Check(session.RouteAlias == "區域連線", "matched VPN route supplies the interface name");
+            parents[0].InterfaceAlias = null;
+            Check(assess() == RouteState.Normal && session.RouteAlias == null && session.RouteIndex == 21,
+                "missing name keeps the interface index and route status");
+            parents[0].InterfaceAlias = "VPN 介面";
             var checkedAddresses = new System.Collections.Generic.List<string>();
             CampusRoutes.Assess(session, parents, address => {
                 checkedAddresses.Add(address);
@@ -103,14 +108,17 @@ namespace AutoVPN
             Check(assess() == RouteState.Pending, "old source address");
             first.Source = local;
             first.Index = 22;
+            first.InterfaceAlias = "Wi-Fi";
             Check(assess() == RouteState.Pending, "different adapter");
             first.Prefix = "0.0.0.0/0";
             Check(assess() == RouteState.Error, "fallback to ordinary gateway");
+            Check(session.RouteAlias == "VPN 介面", "fallback never substitutes another adapter name");
             first.Prefix = network;
             first.Index = 21;
             Check(CampusRoutes.Assess(session, parents, sample => null) == RouteState.Pending, "no selection");
             session.RouteIndex = 22;
             Check(assess() == RouteState.Pending, "wrong parent interface");
+            Check(session.RouteAlias == null, "unmatched route cannot retain an old name");
             session.RouteIndex = 21;
             session.Networks = new[] { network, "10.0.0.0/8" };
             Check(assess() == RouteState.Pending, "missing second parent");
@@ -215,6 +223,7 @@ namespace AutoVPN
                 RouteTests();
                 TransportTests(args[0]);
                 StartupTests();
+                foreach (int dpi in new[] { 96, 120, 144, 168, 192 }) MenuTests(dpi);
                 RemovalTests();
                 Console.WriteLine("Removal checks passed.");
                 AdminTests(args[0]);
@@ -234,6 +243,12 @@ namespace AutoVPN
                         !session.Expires.HasValue, Session.Clock(session.Remaining(now, 4)));
                     Check(session.Online && !session.RouteError, "current tunnel or route unavailable");
                     var parents = CampusRoutes.ActiveParents();
+                    if (session.RouteIndex > 0 && session.Routing == RouteState.Normal)
+                    {
+                        Check(parents.Any(p => p.Index == session.RouteIndex && p.InterfaceAlias == session.RouteAlias),
+                            "live interface name matches the VPN route");
+                        Console.WriteLine("VPN interface: {0} ({1})", session.RouteAlias, session.RouteIndex);
+                    }
                     int samples = 0;
                     using (var routes = new ManagementClass(@"root\StandardCimv2:MSFT_NetRoute"))
                     {

@@ -51,7 +51,7 @@ namespace AutoVPN
             detail = Link("details", "上次連線資訊  ›", Box(20, actionY + 51, 316, 34), toggleDetails);
             var more = Link("more", "•••", Box(307, 11, 34, 34), () => {
                 CloseModes();
-                menu(PointToScreen(new Point(Px(222), Px(46))));
+                menu(PointToScreen(new Point(Px(336), Px(48))));
             });
             more.ForeColor = Muted;
             more.AccessibleName = "更多操作與設定";

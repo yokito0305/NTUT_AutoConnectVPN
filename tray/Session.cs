@@ -17,6 +17,7 @@ namespace AutoVPN
         internal TunnelInfo Tunnel = new TunnelInfo();
         internal RouteState Routing = RouteState.Pending;
         internal int RouteIndex;
+        internal string RouteAlias;
         internal string[] Networks = new string[0];
         internal string[] Repairs = new string[0];
         internal bool RouteError { get { return Routing == RouteState.Error; } }

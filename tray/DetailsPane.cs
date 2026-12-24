@@ -71,10 +71,10 @@ namespace AutoVPN
             base.OnMouseWheel(e);
         }
 
-        private void Field(Graphics g, int y, string name, string value, Color? color = null)
+        private void Field(Graphics g, int y, string name, string value, Color? color = null, string suffix = null)
         {
             LabelText(g, name, 20, y, 86, 24, 13, Muted);
-            LabelText(g, value, 109, y, 227, 24, 13, color ?? White, true, style: FontStyle.Bold);
+            LabelText(g, value, 109, y, 227, 24, 13, color ?? White, true, style: FontStyle.Bold, suffix: suffix);
         }
 
         private void Section(Graphics g, int y, string title)
@@ -132,7 +132,10 @@ namespace AutoVPN
         {
             Section(g, 247, "校網路由");
             Field(g, 280, "分流網段", session.Networks.Length > 0 ? String.Join(", ", session.Networks) : null);
-            Field(g, 308, "介面索引", session.RouteIndex > 0 ? session.RouteIndex.ToString() : null);
+            if (session.RouteIndex > 0 && !String.IsNullOrWhiteSpace(session.RouteAlias))
+                Field(g, 308, "網路介面", session.RouteAlias, suffix: "（" + session.RouteIndex + "）");
+            else
+                Field(g, 308, "網路介面", session.RouteIndex > 0 ? "編號 " + session.RouteIndex : null);
             Field(g, 336, "選路狀態", session.Online ? session.Route : null);
         }
 

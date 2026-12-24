@@ -27,6 +27,7 @@ namespace AutoVPN
                 "[2026-04-01 11:58:26] OpenConnect event: ESP fallback to HTTPS"
             }, 11, 22, DateTime.MinValue);
             session.Routing = RouteState.Normal;
+            session.RouteAlias = "區域連線";
             session.Tunnel.Address = "172.24.232.10";
             return session;
         }

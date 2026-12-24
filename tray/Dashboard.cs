@@ -175,11 +175,11 @@ namespace AutoVPN
     {
         internal const int LogicalWidth = 356;
         internal static readonly Color Surface = Color.FromArgb(21, 30, 44);
-        protected static readonly Color Soft = Color.FromArgb(41, 55, 74);
-        protected static readonly Color White = Color.FromArgb(242, 247, 252);
-        protected static readonly Color Muted = Color.FromArgb(173, 190, 210);
-        protected static readonly Color Line = Color.FromArgb(48, 65, 87);
-        protected const string Chinese = "Microsoft JhengHei UI";
+        internal static readonly Color Soft = Color.FromArgb(41, 55, 74);
+        internal static readonly Color White = Color.FromArgb(242, 247, 252);
+        internal static readonly Color Muted = Color.FromArgb(173, 190, 210);
+        internal static readonly Color Line = Color.FromArgb(48, 65, 87);
+        internal const string Chinese = "Microsoft JhengHei UI";
         protected const string Latin = "Segoe UI Semibold";
         private readonly float scale;
 
@@ -199,7 +199,7 @@ namespace AutoVPN
             return Rectangle.FromLTRB(Px(x), Px(y), Px(x + width), Px(y + height));
         }
 
-        private static GraphicsPath Rounded(Rectangle box, int radius)
+        internal static GraphicsPath Rounded(Rectangle box, int radius)
         {
             int d = radius * 2;
             var path = new GraphicsPath();
@@ -256,13 +256,23 @@ namespace AutoVPN
         }
 
         protected void LabelText(Graphics g, string value, int x, int y, int width, int height, int size,
-            Color color, bool right = false, string face = Chinese, FontStyle style = FontStyle.Regular)
+            Color color, bool right = false, string face = Chinese, FontStyle style = FontStyle.Regular,
+            string suffix = null)
         {
-            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
-                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            const TextFormatFlags measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            var flags = measure | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
             if (right) flags |= TextFormatFlags.Right;
+            var bounds = Box(x, y, width, height);
             using (var font = new Font(face, Px(size), style, GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g, value ?? "—", font, Box(x, y, width, height), color, flags);
+            {
+                // Keep the index visible when the interface name needs an ellipsis.
+                if (suffix != null)
+                {
+                    TextRenderer.DrawText(g, suffix, font, bounds, color, flags | TextFormatFlags.Right);
+                    bounds.Width -= TextRenderer.MeasureText(g, suffix, font, Size.Empty, measure).Width;
+                }
+                TextRenderer.DrawText(g, value ?? "—", font, bounds, color, flags);
+            }
         }
 
         protected void Divider(Graphics g, int y)

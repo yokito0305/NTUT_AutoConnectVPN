@@ -90,14 +90,14 @@ namespace AutoVPN
         }
     }
 
-    internal sealed class StartupMenuItem : ToolStripMenuItem
+    internal sealed class StartupMenuItem : TrayMenuItem
     {
         private const string Label = "登入 Windows 時啟動系統匣";
         private readonly StartupShortcut shortcut;
         private readonly Action<string> notify;
         private StartupState state;
 
-        internal StartupMenuItem(StartupShortcut shortcut, Action<string> notify) : base(Label)
+        internal StartupMenuItem(StartupShortcut shortcut, Action<string> notify) : base(Label, MenuSymbol.Startup)
         {
             this.shortcut = shortcut;
             this.notify = notify;

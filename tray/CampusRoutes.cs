@@ -16,7 +16,7 @@ namespace AutoVPN
         internal sealed class Path
         {
             internal int Index;
-            internal string Source, Prefix, NextHop;
+            internal string Source, Prefix, NextHop, InterfaceAlias;
         }
 
         // Same two representative addresses as Get-VpnRouteHalves, including /30.
@@ -53,13 +53,13 @@ namespace AutoVPN
 
             var routes = new List<Path>();
             using (var query = new ManagementObjectSearcher(Scope,
-                "SELECT InterfaceIndex,NextHop,DestinationPrefix FROM MSFT_NetRoute WHERE AddressFamily=2 AND Protocol=3"))
+                "SELECT InterfaceIndex,InterfaceAlias,NextHop,DestinationPrefix FROM MSFT_NetRoute WHERE AddressFamily=2 AND Protocol=3"))
             using (var rows = query.Get())
             foreach (ManagementObject row in rows)
             using (row)
             {
                 if (!addresses.Contains(row["InterfaceIndex"] + "/" + row["NextHop"])) continue;
-                routes.Add(new Path { Index = Convert.ToInt32(row["InterfaceIndex"]),
+                routes.Add(new Path { Index = Convert.ToInt32(row["InterfaceIndex"]), InterfaceAlias = row["InterfaceAlias"] as string,
                     Source = (string)row["NextHop"], Prefix = (string)row["DestinationPrefix"] });
             }
             return routes;
@@ -113,6 +113,7 @@ namespace AutoVPN
 
         internal static RouteState Assess(Session session, IEnumerable<Path> parents, Func<string, Path> find)
         {
+            session.RouteAlias = null;
             var networks = new HashSet<string>();
             var missing = new HashSet<string>(session.Repairs);
             Path binding = null;
@@ -122,6 +123,8 @@ namespace AutoVPN
                 // Older sessions have no recorded scope. Require one unambiguous binding.
                 if (session.RouteIndex != 0 && (parent.Index != session.RouteIndex ||
                     Array.IndexOf(session.Networks, parent.Prefix) < 0)) continue;
+                // Name the VPN interface, even if Windows selected a different path for a sample.
+                if (session.RouteIndex > 0) session.RouteAlias = parent.InterfaceAlias;
                 foreach (var sample in Samples(parent.Prefix))
                 {
                     if (binding != null && (binding.Index != parent.Index || binding.Source != parent.Source))

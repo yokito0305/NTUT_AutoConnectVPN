@@ -42,7 +42,7 @@ try {
         & "$temp.exe"
         if ($LASTEXITCODE) { throw 'UAC probe cancelled or failed.' }
     } elseif ($Test -or $Live -or $Preview) {
-        & $compiler @options /target:exe /main:AutoVPN.TrayTests "/out:$temp.exe" @sources "$root\test\Tray.Tests.cs" "$root\test\Admin.Tests.cs" "$root\test\Removal.Tests.cs" "$root\test\Transport.Tests.cs"
+        & $compiler @options /target:exe /main:AutoVPN.TrayTests "/out:$temp.exe" @sources "$root\test\Tray.Tests.cs" "$root\test\Admin.Tests.cs" "$root\test\Removal.Tests.cs" "$root\test\Transport.Tests.cs" "$root\test\TrayMenu.Tests.cs"
         if ($LASTEXITCODE) { throw 'Test compilation failed.' }
         $mode = if ($Live) { 'live' } else { 'offline' }
         & "$temp.exe" $root $mode $Preview

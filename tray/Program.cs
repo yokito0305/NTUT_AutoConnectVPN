@@ -1,6 +1,5 @@
 using System;
 using System.ComponentModel;
-using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Security.Cryptography;
@@ -71,39 +70,6 @@ namespace AutoVPN
         }
     }
 
-    internal sealed class Preferences
-    {
-        internal static readonly int[] Hours = { 2, 4, 6, 8 };
-        internal static readonly int[] Minutes = { 0, 5, 10, 15, 30 };
-        internal int Duration = 4, Warning = 5;
-        internal bool Numeric;
-        internal TransportMode Mode;
-        private readonly string path;
-
-        internal Preferences(string root)
-        {
-            path = Path.Combine(root, "AutoVPN.ini");
-            if (!File.Exists(path)) return;
-            foreach (var line in File.ReadAllLines(path))
-            {
-                if (String.Equals(line, "transport=HttpsOnly", StringComparison.OrdinalIgnoreCase))
-                    Mode = TransportMode.HttpsOnly;
-                var pair = line.Split('=');
-                int value;
-                if (pair.Length != 2 || !Int32.TryParse(pair[1], out value)) continue;
-                if (pair[0] == "hours" && Array.IndexOf(Hours, value) >= 0) Duration = value;
-                if (pair[0] == "minutes" && Array.IndexOf(Minutes, value) >= 0) Warning = value;
-                if (pair[0] == "numeric") Numeric = value == 1;
-            }
-        }
-
-        internal void Save()
-        {
-            File.WriteAllLines(path, new[] { "hours=" + Duration, "minutes=" + Warning,
-                "numeric=" + (Numeric ? 1 : 0), "transport=" + Mode });
-        }
-    }
-
     internal sealed class TrayApp : ApplicationContext
     {
         private readonly VpnServiceClient service;
@@ -113,15 +79,9 @@ namespace AutoVPN
         private readonly EventWaitHandle removeSignal;
         private readonly StartupShortcut shortcut;
         private readonly bool standalone;
-        private readonly ToolStripMenuItem remove = new ToolStripMenuItem("移除 AutoVPN…");
         private readonly Reminder reminder = new Reminder();
         private readonly NotifyIcon tray = new NotifyIcon();
-        private readonly ContextMenuStrip menu = new ContextMenuStrip();
-        private readonly Dictionary<Command, ToolStripMenuItem> commands = new Dictionary<Command, ToolStripMenuItem>();
-        private readonly ToolStripMenuItem header = new ToolStripMenuItem { Enabled = false };
-        private readonly ToolStripMenuItem authority = new ToolStripMenuItem { Enabled = false };
-        private readonly ToolStripMenuItem release = new ToolStripMenuItem("釋放管理員權限");
-        private readonly ToolStripMenuItem exit = new ToolStripMenuItem("結束系統匣（保留 VPN）");
+        private readonly TrayMenu menu;
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
         private readonly Dashboard panel;
         private Session session = new Session { State = State.Unknown, Detail = "讀取連線狀態中" };
@@ -138,49 +98,19 @@ namespace AutoVPN
             quietFirstRead = startup;
             service = new VpnServiceClient(root, standalone);
             prefs = new Preferences(root);
-            panel = new Dashboard(Execute, p => menu.Show(p), service.Server, SelectMode);
-            menu.Items.Add(header);
-            menu.Items.Add(authority);
-            menu.Items.Add(new ToolStripSeparator());
-            var modes = new ToolStripMenuItem("下次連線模式");
-            foreach (TransportMode mode in Enum.GetValues(typeof(TransportMode)))
-            {
-                var choice = new ToolStripMenuItem(mode.Option());
-                choice.Click += delegate { SelectMode(mode); };
-                modes.DropDownOpening += delegate { choice.Checked = prefs.Mode == mode; };
-                modes.DropDownItems.Add(choice);
-            }
-            menu.Items.Add(modes);
-            AddCommand("連線", Command.Connect);
-            AddCommand("重新連線…", Command.Reconnect);
-            AddCommand("中斷連線…", Command.Disconnect);
-            AddCommand("檢查並修復路由…", Command.Repair);
-            menu.Items.Add(new ToolStripSeparator());
-            AddCommand("設定帳密…", Command.Credentials);
-            AddCommand("查看日誌", Command.Log);
-            AddChoices("到期提醒", Preferences.Minutes, v => v == 0 ? "關閉" : "提前 " + v + " 分鐘",
-                () => prefs.Warning, v => prefs.Warning = v);
-            AddChoices("預估連線時限", Preferences.Hours, v => v + " 小時",
-                () => prefs.Duration, v => prefs.Duration = v);
-            var numeric = new ToolStripMenuItem("圖示顯示剩餘分鐘") { Checked = prefs.Numeric, CheckOnClick = true };
-            numeric.Click += delegate { prefs.Numeric = numeric.Checked; Save(); };
-            menu.Items.Add(numeric);
             shortcut = new StartupShortcut(Environment.GetFolderPath(Environment.SpecialFolder.Startup,
                 Environment.SpecialFolderOption.DoNotVerify), Application.ExecutablePath);
             var startupItem = new StartupMenuItem(shortcut, Notify);
-            menu.Items.Add(startupItem);
-            menu.Items.Add(new ToolStripSeparator());
-            release.Click += delegate { if (!executing) { admin.Dispose(); RefreshView(); } };
-            exit.Click += delegate { if (!executing) ExitThread(); };
-            menu.Items.Add(release);
-            remove.Click += delegate { PreviewRemoval(); };
-            menu.Items.Add(remove);
-            menu.Items.Add(exit);
+            menu = new TrayMenu(prefs, startupItem, Execute, SelectMode, Save);
+            menu.Release.Click += delegate { if (!executing) { admin.Dispose(); RefreshView(); } };
+            menu.Exit.Click += delegate { if (!executing) ExitThread(); };
+            menu.Remove.Click += delegate { PreviewRemoval(); };
             menu.Opening += delegate(object sender, CancelEventArgs e) {
                 if (!menu.Enabled) { e.Cancel = true; return; }
-                startupItem.RefreshState();
                 RefreshView();
             };
+            panel = new Dashboard(Execute, p => menu.Show(p, ToolStripDropDownDirection.BelowLeft),
+                service.Server, SelectMode);
             tray.ContextMenuStrip = menu;
             tray.MouseClick += delegate(object sender, MouseEventArgs e) {
                 if (menu.Enabled && e.Button == MouseButtons.Left) panel.Reveal(Cursor.Position);
@@ -189,27 +119,6 @@ namespace AutoVPN
             tray.Visible = !standalone;
             timer.Tick += Tick;
             timer.Start();
-        }
-
-        private void AddCommand(string text, Command action)
-        {
-            var item = new ToolStripMenuItem(text);
-            item.Click += delegate { Execute(action); };
-            commands.Add(action, item);
-            menu.Items.Add(item);
-        }
-
-        private void AddChoices(string name, int[] values, Func<int, string> format, Func<int> current, Action<int> set)
-        {
-            var group = new ToolStripMenuItem(name);
-            foreach (int value in values)
-            {
-                var option = new ToolStripMenuItem(format(value));
-                option.Click += delegate { set(value); Save(); };
-                group.DropDownOpening += delegate { option.Checked = current() == value; };
-                group.DropDownItems.Add(option);
-            }
-            menu.Items.Add(group);
         }
 
         private void SelectMode(TransportMode mode)
@@ -273,17 +182,8 @@ namespace AutoVPN
             var now = DateTime.Now;
             var left = session.Remaining(now, prefs.Duration);
             tray.Text = TrayText.Tooltip(session, now, prefs.Duration);
-            header.Text = session.Online ? TrayText.RemainingLabel(session) + "  " + Session.Clock(left) : session.Detail;
-            if (!executing)
-            {
-                bool active = admin.Active;
-                authority.Text = active ? "管理員權限已啟用" : "一般權限";
-                release.Visible = active;
-            }
-            release.Enabled = exit.Enabled = !executing;
-            remove.Enabled = !Busy;
-            foreach (var entry in commands)
-                entry.Value.Enabled = !Busy && VpnServiceClient.Allowed(entry.Key, session);
+            if (!executing) menu.SetAuthority(admin.Active);
+            menu.RefreshSession(session, left, Busy, executing);
             var accent = Artwork.Accent(session, left, prefs.Warning);
             string digits = session.Online && prefs.Numeric ? Math.Min(999, Math.Max(0, Math.Ceiling(left.TotalMinutes))).ToString() : "";
             string key = accent.ToArgb() + "/" + digits;
@@ -378,7 +278,7 @@ namespace AutoVPN
                     Report(action, AdminResult.MissingCredentials);
                     return;
                 }
-                authority.Text = admin.Active ? "等待操作確認" : "等待管理員授權";
+                menu.SetAuthority(admin.Active, waiting: true);
                 RefreshView();
                 var result = await Task.Run(() => admin.Run(action, expected, mode));
                 Report(action, result);
