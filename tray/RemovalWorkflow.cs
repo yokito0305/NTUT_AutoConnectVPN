@@ -47,7 +47,7 @@ namespace AutoVPN
             var outcome = new RemovalOutcome();
             outcome.Kept.AddRange(plan.Keep);
             if (!full) outcome.Kept.Add("程式及相依檔案");
-            if (keepLog && plan.HasLog) outcome.Kept.Add("連線日誌");
+            if (keepLog) outcome.Kept.AddRange(plan.LogNames);
             bool requested = false;
             Process finalizer = null;
             try

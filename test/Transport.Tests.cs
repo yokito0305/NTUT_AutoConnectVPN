@@ -184,7 +184,9 @@ namespace AutoVPN
 
         private static void DashboardTests(float dpi)
         {
-            var screen = new Rectangle(-32000, -32000, dpi == 96 ? 600 : 1920, 1300);
+            // WinForms caps even an off-screen form at the host desktop's tracking size.
+            int height = Math.Min(1300, SystemInformation.MaxWindowTrackSize.Height);
+            var screen = new Rectangle(-32000, -32000, dpi == 96 ? 600 : 1920, height);
             var commands = new System.Collections.Generic.List<Command>();
             var mode = TransportMode.EspPreferred;
             var live = SampleChannel();
@@ -195,6 +197,9 @@ namespace AutoVPN
                 view.Opacity = 0;
                 view.RefreshSession(new Session(), DateTime.Now, 4, 5, false, mode);
                 view.Show();
+                var pane = view.Controls.OfType<DetailsPane>().Single();
+                Check(view.ClientRectangle.Contains(pane.Bounds),
+                    "the native window contains the entire details pane at DPI " + dpi);
                 PlacementTests(view, screen, dpi != 96);
                 var main = button("connect").Parent;
                 var compact = ScreenBounds(main);
@@ -227,9 +232,33 @@ namespace AutoVPN
                 button("details").PerformClick();
                 Check(button("closeDetails").Visible && button("connect").Visible,
                     "both panes are available even on a narrow work area");
+                var details = (DetailsPane)button("showHistory").Parent;
+                var events = live.Tunnel.Events;
+                Check(details.VisibleEventCount == 4 && details.EventAt(0) == events.Last() &&
+                    details.EventAt(3) == events[events.Count - 4], "newest four first in summary");
                 button("showHistory").PerformClick();
-                button("older").PerformClick();
-                Check(button("newer").Enabled && !button("older").Enabled, "event paging");
+                Check(!button("previousPage").Enabled && button("nextPage").Enabled &&
+                    details.VisibleEventCount == 13 && Enumerable.Range(0, 13).All(i => details.EventAt(i) == events[i]),
+                    "full history starts with the first record, even within one second");
+                button("nextPage").PerformClick();
+                Check(button("previousPage").Enabled && !button("nextPage").Enabled &&
+                    details.VisibleEventCount == events.Count - 13 && details.EventAt(0) == events[13] &&
+                    details.EventAt(details.VisibleEventCount - 1) == events.Last(), "partial final page is chronological");
+                live.Tunnel.Record(live.Started, "OpenConnect event: HTTPS connected");
+                view.RefreshSession(live, live.Started.AddMinutes(3), 4, 5, false, mode);
+                Check(details.EventAt(0) == events[13] && details.EventAt(details.VisibleEventCount - 1) == events.Last(),
+                    "appending does not shift existing rows");
+                button("previousPage").PerformClick();
+                Check(details.EventAt(0) == events[0] && !button("previousPage").Enabled, "back to first event");
+                button("backToDetails").PerformClick();
+                Check(details.EventAt(0) == events.Last(), "return restores recent order");
+                button("showHistory").PerformClick();
+                button("nextPage").PerformClick();
+                var fresh = SampleChannel();
+                fresh.LastAttempt = live.LastAttempt.AddHours(1);
+                view.RefreshSession(fresh, fresh.LastAttempt, 4, 5, false, mode);
+                Check(details.EventAt(0) == fresh.Tunnel.Events[0] &&
+                    !button("previousPage").Visible && !button("nextPage").Visible, "new attempt resets history and hides unused links");
                 button("backToDetails").PerformClick();
                 button("closeDetails").PerformClick();
                 view.RefreshSession(live, live.Started.AddMinutes(2), 4, 5, true, mode);

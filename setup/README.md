@@ -1,6 +1,6 @@
 # 從原始碼設定 AutoVPN
 
-**使用 Windows 64 位元綠色版時，直接開啟 `AutoVPN.exe` 即可。** [下載 v1.4.0 完整包](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.4.0/NTUT_AutoVPN_v1.4.0.zip) 後請完整解壓縮，無須執行 `Setup.bat` 或另行下載 OpenConnect。
+**使用 Windows 64 位元綠色版時，直接開啟 `AutoVPN.exe` 即可。** [下載 v1.5.0 完整包](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.5.0/NTUT_AutoVPN_v1.5.0.zip) 後請完整解壓縮，無須執行 `Setup.bat` 或另行下載 OpenConnect。
 
 ## 使用 Git 或 GitHub 的 Source code 壓縮檔
 

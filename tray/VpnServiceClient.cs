@@ -18,6 +18,7 @@ namespace AutoVPN
         internal string Root { get { return root; } }
         internal string PidFile { get { return pidPath; } }
         internal string LogFile { get { return logPath; } }
+        internal string PreviousLogFile { get { return Path.ChangeExtension(logPath, "previous.log"); } }
         internal string CredentialFile { get { return credentialPath; } }
         internal readonly bool MissingConfig;
         internal readonly string ConfigDigest;

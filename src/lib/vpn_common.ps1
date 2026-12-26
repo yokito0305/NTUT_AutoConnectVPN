@@ -11,8 +11,30 @@ function Write-Log {
     if (-not $LogPath) { return }
     $TimeStamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
     $LogLine = "[$TimeStamp] $Message"
-    # Ensure UTF8 without BOM for consistent appending across processes
-    Add-Content -Path $LogPath -Value $LogLine -Encoding UTF8
+    Add-Content -LiteralPath $LogPath -Value $LogLine -Encoding UTF8
+}
+
+# Called once with the service mutex held, never in the event or reconnect loop.
+function Invoke-VpnLogRotation {
+    param([string] $LogPath = $env:LOGFILE)
+
+    if (-not $LogPath) { return }
+    try {
+        if (-not [IO.File]::Exists($LogPath)) { return }
+        $current = Get-Item -LiteralPath $LogPath -Force -ErrorAction Stop
+        if ($current.Length -le 1MB -or $current.Extension -ne '.log' -or $current.LinkType) { return }
+        $previous = [IO.Path]::ChangeExtension($current.FullName, 'previous.log')
+        if ([IO.File]::Exists($previous)) {
+            $archive = Get-Item -LiteralPath $previous -Force -ErrorAction Stop
+            if ($archive.LinkType -or $archive.IsReadOnly) { return }
+            # Replace in one operation. Never pre-delete either log.
+            [IO.File]::Replace($current.FullName, $previous, [NullString]::Value)
+        } else {
+            [IO.File]::Move($current.FullName, $previous)
+        }
+    } catch {
+        Write-Warning 'Could not rotate the VPN log. Continuing without rotation.' -WarningAction Continue
+    }
 }
 
 function Ensure-Credential {

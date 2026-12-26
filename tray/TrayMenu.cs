@@ -11,7 +11,7 @@ namespace AutoVPN
         Status = 0, Shield = 0xEA18, Mode = 0xE8AB, Connect = 0xE705, Reconnect = 0xE72C,
         Disconnect = 0xE7E8, Repair = 0xE90F, Credentials = 0xE8D7, Log = 0xE7C3,
         Reminder = 0xEA8F, Duration = 0xE916, Numeric = 0xECA5, Startup = 0xE7C4,
-        Release = 0xE7EF, Remove = 0xE74D, Exit = 0xE89F
+        Updates = 0xE895, Release = 0xE7EF, Remove = 0xE74D, Exit = 0xE89F
     }
 
     internal class TrayMenuItem : ToolStripMenuItem
@@ -36,6 +36,7 @@ namespace AutoVPN
     // The dashboard and notification icon share one menu, including all command guards.
     internal sealed class TrayMenu : ContextMenuStrip
     {
+        internal readonly TrayMenuItem Updates = new TrayMenuItem("檢查更新…", MenuSymbol.Updates);
         internal readonly TrayMenuItem Release = new TrayMenuItem("釋放管理員權限", MenuSymbol.Release);
         internal readonly TrayMenuItem Remove = new TrayMenuItem("移除 AutoVPN…", MenuSymbol.Remove);
         internal readonly TrayMenuItem Exit = new TrayMenuItem("結束系統匣（保留 VPN）", MenuSymbol.Exit);
@@ -76,6 +77,8 @@ namespace AutoVPN
             Items.Add(numeric);
             Items.Add(startup);
             Items.Add(new ToolStripSeparator());
+            Updates.SetValue(AppVersion.Display);
+            Items.Add(Updates);
             Items.Add(Release);
             Items.Add(Remove);
             Items.Add(Exit);
@@ -130,7 +133,7 @@ namespace AutoVPN
             warning.SetValue(WarningLabel(prefs.Warning));
             duration.SetValue(DurationLabel(prefs.Duration));
             numeric.Checked = prefs.Numeric;
-            Release.Enabled = Exit.Enabled = modes.Enabled = !executing;
+            Updates.Enabled = Release.Enabled = Exit.Enabled = modes.Enabled = !executing;
             Remove.Enabled = !busy;
             commands[Command.Connect].Available = !session.Online;
             commands[Command.Reconnect].Available = session.Online;

@@ -30,14 +30,14 @@
 
 | 項目 | 處理方式 |
 | --- | --- |
-| 啟動捷徑 | 依[啟動捷徑檢查](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.4.0/tray/StartupShortcut.cs)核對目前使用者的 `NTUT AutoVPN.lnk`。目標、參數 `--startup` 和描述必須都相符。指向其他副本或同名的捷徑保留。 |
-| 個人資料 | 僅處理本副本的 `vpn_cred.xml`、`AutoVPN.ini`、`vpn_history.log`。自訂檔名須能安全核對來源，不能執行未驗證的設定腳本來推導刪除路徑。使用者另外備份的日誌、憑證或設定只提示保留。 |
+| 啟動捷徑 | 依[啟動捷徑檢查](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.5.0/tray/StartupShortcut.cs)核對目前使用者的 `NTUT AutoVPN.lnk`。目標、參數 `--startup` 和描述必須都相符。指向其他副本或同名的捷徑保留。 |
+| 個人資料 | 僅處理本副本的 `vpn_cred.xml`、`AutoVPN.ini`、`vpn_history.log` 與輪替後的 `vpn_history.previous.log`。勾選「保留連線日誌」時兩份都會保留。自訂檔名須能安全核對來源，不能執行未驗證的設定腳本來推導刪除路徑。使用者另外命名的備份只提示保留。 |
 | 執行狀態 | `vpn_service.pid` 僅在程序已結束且確認歸屬後清除。`vpn_routes.state` 和 `vpn_routes.state.lease` 交由路由清理流程處理，禁止當成一般檔案刪除。 |
 | 正式發行包 | 完整移除才處理發行清單中的 EXE、BAT、腳本、說明、授權文件及隨附的 `bin` 檔案。逐檔核對相對路徑和建置雜湊。變更過的檔案保留並顯示原因。 |
 | 開發目錄與舊版 | 若偵測到 Git 工作樹（含 `.git` 檔案或目錄）、原始碼版、缺少可信發行清單或無法確認副本，僅開放清除可辨識的個人資料。保留原始碼、Git 歷史、未提交修改、開發用 `bin` 和 EXE。 |
 | 系統與其他軟體 | 保留系統安裝的 OpenConnect、GlobalProtect、共用 Wintun/TAP 驅動與其他網卡。不重設整台電腦的 DNS、防火牆或網路設定，不清掃 Windows 事件、系統快取或下載目錄。 |
 
-[建置腳本](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.4.0/tray/build.ps1) 的一般建置只嵌入執行所需的 `AutoVPN.Runtime` 清單。指定 `-PortableDirectory` 才會依[發行檔案清單](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.4.0/tray/Stage-Portable.ps1)建立新目錄，並另嵌入 `AutoVPN.Package`。完整移除只核對這份清單與正在執行的 EXE。掃描到的其他項目只用來顯示保留清單。
+[建置腳本](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.5.0/tray/build.ps1) 的一般建置只嵌入執行所需的 `AutoVPN.Runtime` 清單。指定 `-PortableDirectory` 才會依[發行檔案清單](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.5.0/tray/Stage-Portable.ps1)建立新目錄，並另嵌入 `AutoVPN.Package`。完整移除只核對這份清單與正在執行的 EXE。掃描到的其他項目只用來顯示保留清單。
 
 ## 執行順序與提權
 
@@ -60,7 +60,7 @@
 | 其他副本、同名捷徑、Git 工作樹、自訂檔案、目錄連結 | 外部檔案與開發資料完整保留。 |
 | PID 被重用、清理逾時、檔案遭替換或占用 | 安全停止，列出待處理項目，保留必要復原能力。 |
 
-[離線套件測試](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.4.0/test/Check-Portable.ps1)使用獨立的測試進入點，驗證取消操作、等待父程序退出、移除測試 EXE，以及保留目錄連結的目標和硬連結檔案。
+[離線套件測試](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.5.0/test/Check-Portable.ps1)使用獨立的測試進入點，驗證取消操作、等待父程序退出、移除測試 EXE，以及保留目錄連結的目標和硬連結檔案。
 
 另以獨立的 Windows 綠色版測試副本，在 VPN 已連線時選擇「完整移除」並保留日誌。確認該副本的隧道已中斷，本次新增的校網 `/16` 和兩條 `/17` 均已清理。該副本只留下連線日誌，指向另一份 AutoVPN 的啟動捷徑也保留。既有路由與 VPN 伺服器的 `/32` 例外不在清理範圍內。
 

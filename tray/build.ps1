@@ -10,6 +10,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 $options = @('/nologo','/codepage:65001','/optimize+','/warnaserror+','/platform:anycpu',
     '/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Management.dll',
+    '/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll',
     "/win32manifest:$PSScriptRoot\app.manifest")
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('AutoVPN-' + [Guid]::NewGuid().ToString('N'))
 try {

@@ -20,6 +20,12 @@ try {
     if ($built.FullName -ne $exe) { throw 'Unexpected build destination.' }
     # Inspect the build without running its entry point.
     $assembly = [Reflection.Assembly]::ReflectionOnlyLoad([IO.File]::ReadAllBytes($exe))
+    $target = $assembly.GetCustomAttributesData() | Where-Object {
+        $_.AttributeType.FullName -eq 'System.Runtime.Versioning.TargetFrameworkAttribute'
+    }
+    if (!$target -or $target.ConstructorArguments[0].Value -ne '.NETFramework,Version=v4.8') {
+        throw 'Portable AutoVPN.exe must target .NET Framework 4.8 for Windows TLS defaults.'
+    }
     foreach ($kind in 'Runtime','Package') {
         $reader = [IO.StreamReader]::new($assembly.GetManifestResourceStream("AutoVPN.$kind"))
         try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
@@ -49,6 +55,7 @@ try {
         Where-Object { $_.Name -notin 'Program.cs','RemovalDialog.cs' } | ForEach-Object { $_.FullName }
     $options = @('/nologo','/codepage:65001','/warnaserror+','/target:exe','/main:AutoVPN.PortableProbe',
         '/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Management.dll',
+        '/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll',
         "/resource:$scratch\Package,AutoVPN.Package","/resource:$scratch\Runtime,AutoVPN.Runtime","/out:$exe")
     & $compiler @options @sources "$PSScriptRoot\PortableProbe.cs"
     if ($LASTEXITCODE) { throw 'Probe compilation failed.' }

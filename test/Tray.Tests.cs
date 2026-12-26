@@ -222,6 +222,7 @@ namespace AutoVPN
                 var session = Offline();
                 RouteTests();
                 TransportTests(args[0]);
+                UpdateTests();
                 StartupTests();
                 foreach (int dpi in new[] { 96, 120, 144, 168, 192 }) MenuTests(dpi);
                 RemovalTests();

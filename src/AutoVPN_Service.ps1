@@ -463,6 +463,7 @@ function Start-VpnService {
         }
         Set-WorkingContext -PidPath $PidFile -WorkingDirectory $WorkDir
         $ownsPid = $true
+        Invoke-VpnLogRotation
         Write-Log "=== VPN monitor started (Service PID: $PID) ==="
 
         $credPath = Get-VpnConfig -ConfigKey 'CredentialFile' -RootDir $RootDir

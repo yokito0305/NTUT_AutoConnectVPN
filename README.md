@@ -2,7 +2,7 @@
 
 在 Windows 上使用 OpenConnect 和 PowerShell 連線到臺北科技大學 VPN。可透過免安裝的 `AutoVPN.exe` 查看剩餘時間、接收到期提醒及管理連線，也可繼續使用 BAT。
 
-**[下載 v1.4.0 Windows 64 位元綠色版](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.4.0/NTUT_AutoVPN_v1.4.0.zip)** · [更新說明](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/tag/v1.4.0) · [升級方式](#從舊版升級) · [移除方式](#移除目前的綠色版)
+**[下載 v1.5.0 Windows 64 位元綠色版](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.5.0/NTUT_AutoVPN_v1.5.0.zip)** · [更新說明](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/tag/v1.5.0) · [升級方式](#從舊版升級) · [移除方式](#移除目前的綠色版)
 
 > **VPN 帳密輸錯 3 次會鎖定帳號，反覆重試可能讓鎖定延長至數小時。** 請停止所有裝置上的自動重試。[北科大計網中心](https://cnc.ntut.edu.tw/p/404-1004-61679.php?Lang=zh-tw)說明，鎖定期間每次嘗試登入都會重新計時，即使密碼正確也一樣。請從最後一次嘗試起至少等滿 1 小時，確認帳密後再登入。
 
@@ -10,22 +10,22 @@
 
 上圖為模擬連線。左側顯示這次已自動切換至 HTTPS，下次連線仍會優先嘗試 ESP。右側可查看切換時間、原因與目前使用的網卡。
 
-## v1.4.0 更新重點
+## v1.5.0 更新重點
 
-- **記住連線模式。** 按「連線」或「重新連線」旁的箭頭，選「ESP 優先」或「僅 HTTPS」。下次從系統匣或 `Start_VPN.bat` 連線時都會套用。變更選項不會中斷目前的連線。
-- **查看隧道事件。** 在「詳細連線資訊」查看 VPN 閘道、目前傳輸、網卡名稱與編號。遇到短暫斷線時，可從「全部紀錄」比對金鑰更新、連線逾時和自動切換的時間。
-- **調整系統匣面板與選單。** 詳細資訊固定向右展開，主面板留在原位。按住面板文字或空白處可拖動整組視窗。右鍵盾牌和面板的「⋯」會開啟同一份深色選單。
+- **事件順序。**「最近事件」維持最新在上。「全部紀錄」從第一筆開始，同一秒的事件依寫入順序顯示。每頁最多 13 筆，可按「下一頁」或向下捲動查看後續事件。
+- **手動檢查更新。** 系統匣選單的「檢查更新…」旁顯示目前版本。按下後才向 GitHub [查詢最新正式版](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)，並在視窗中比對版本。查詢不需登入，不會附帶 VPN 帳密或日誌。只有按「查看發行頁」才會開啟瀏覽器。程式不會自動下載或安裝更新。
+- **日誌輪替。** 新的 VPN 監控服務啟動時，若日誌超過 1 MiB，會先保留上一份再開始新檔。移除程式時可選擇同時保留兩份日誌。詳見[本機檔案與隱私](#本機檔案與隱私)。
 
 ## 快速開始
 
 ### Windows 64 位元完整包（建議）
 
-將 [NTUT_AutoVPN_v1.4.0.zip](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.4.0/NTUT_AutoVPN_v1.4.0.zip) 完整解壓縮到可寫入的獨立資料夾。內含 `AutoVPN.exe`、OpenConnect 9.12、相依檔案、路由監控腳本和五個 BAT 入口。系統匣程式使用 .NET Framework 4.8。**解壓縮後直接開啟 `AutoVPN.exe`，無須執行 `Setup.bat` 或另行下載 OpenConnect。**
+將 [NTUT_AutoVPN_v1.5.0.zip](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.5.0/NTUT_AutoVPN_v1.5.0.zip) 完整解壓縮到可寫入的獨立資料夾。內含 `AutoVPN.exe`、OpenConnect 9.12、相依檔案、路由監控腳本和五個 BAT 入口。系統匣程式使用 .NET Framework 4.8。**解壓縮後直接開啟 `AutoVPN.exe`，無須執行 `Setup.bat` 或另行下載 OpenConnect。**
 
-若要核對下載檔案，在下載目錄執行下列指令，將輸出與 [SHA256SUMS.txt](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.4.0/SHA256SUMS.txt) 比對。
+若要核對下載檔案，在下載目錄執行下列指令，將輸出與 [SHA256SUMS.txt](https://github.com/yokito0305/NTUT_AutoConnectVPN/releases/download/v1.5.0/SHA256SUMS.txt) 比對。
 
 ```powershell
-Get-FileHash .\NTUT_AutoVPN_v1.4.0.zip -Algorithm SHA256
+Get-FileHash .\NTUT_AutoVPN_v1.5.0.zip -Algorithm SHA256
 ```
 
 ### 從舊版升級
@@ -262,7 +262,7 @@ Get-Content .\vpn_history.log -Tail 15
 | `Authentication failed or additional input required.` | 先停止嘗試並核對帳密。需要修改時，執行 `Set_VPN_Credential.bat`。 |
 | `Tunnel setup timed out.` | 檢查網路和 OpenConnect 版本。若輸出語系或格式不同，服務可能無法辨識隧道建立訊息。 |
 | `OpenConnect is already running.` | 先確認是否已有其他 VPN 連線，不要重複啟動。 |
-| 啟動後沒有新日誌 | 檢查權限提示、資料夾寫入權限和 `bin\openconnect.exe`。若安裝失敗，請參閱[安裝指南](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.4.0/setup/README.md)。 |
+| 啟動後沒有新日誌 | 檢查權限提示、資料夾寫入權限和 `bin\openconnect.exe`。若安裝失敗，請參閱[安裝指南](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.5.0/setup/README.md)。 |
 | 右鍵選單找不到「移除 AutoVPN…」 | 可能仍在執行舊版。先選「結束系統匣（保留 VPN）」，再從要管理的資料夾開啟新版。開啟其他副本不會接管原副本的連線。 |
 | 程式檔案缺少或版本不符 | 請重新完整解壓縮同一版本。自行修改 `config\config.ps1` 或程式腳本後，需用原始碼重新編譯系統匣。 |
 
@@ -276,6 +276,7 @@ Get-Content .\vpn_history.log -Tail 15
 
 - `vpn_cred.xml` 包含帳號和加密後的密碼。請在同一台電腦上使用相同的 Windows 帳戶。更換電腦或帳戶時請重新設定。
 - `vpn_history.log` 記錄連線狀態。回報問題時只附必要的片段，先遮蔽帳號、主機名稱和其他識別資訊。
+- 新事件逐筆追加到日誌檔尾。啟動新的監控服務時，若日誌超過 1 MiB，會將它移到 `vpn_history.previous.log`，取代上一份備份。連線中或背景重連時不會切檔，因此容量可能暫時超過門檻。若無法輪替，服務仍會繼續啟動。移除時勾選「保留連線日誌」可同時保留這兩份檔案。
 - `AutoVPN.ini` 存放提醒、預估時限、圖示偏好和下次連線模式（`transport=EspPreferred` 或 `transport=HttpsOnly`），不含帳密。新版會忽略舊版的主機位址，下一次儲存偏好時會移除該欄位。
 - 請勿上傳憑證、密碼或完整的驗證流量。
 
@@ -307,7 +308,7 @@ Import-Module Pester -RequiredVersion 3.4.0
 Invoke-Pester -Script ./test
 ```
 
-- [測試說明](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.4.0/test/TEST_SUITE.md) · [設定參考](config/README.md) · [快速設定](config/QUICKREF.md)
+- [測試說明](https://github.com/yokito0305/NTUT_AutoConnectVPN/blob/v1.5.0/test/TEST_SUITE.md) · [設定參考](config/README.md) · [快速設定](config/QUICKREF.md)
 - [OpenConnect 官網](https://www.infradead.org/openconnect) · [NTUT VPN 入口](https://vpn.ntut.edu.tw) · [回報問題](https://github.com/yokito0305/NTUT_AutoConnectVPN/issues)
 
 AutoVPN 採用 [MIT 授權條款](LICENSE)。綠色包隨附的 OpenConnect 授權文件位於 `bin\COPYING`。

@@ -69,7 +69,7 @@ namespace AutoVPN
             public void Dispose()
             {
                 foreach (string file in new[] { Config, Exe, Bin, Extra, Settings, State, Lease, Service.PidFile, Service.LogFile,
-                    Service.CredentialFile, Link.LinkPath, Path.Combine(Temp, ".git"), Path.Combine(Root, "old") })
+                    Service.PreviousLogFile, Service.CredentialFile, Link.LinkPath, Path.Combine(Temp, ".git"), Path.Combine(Root, "old") })
                     if (File.Exists(file)) File.Delete(file);
                 foreach (string directory in new[] { Path.GetDirectoryName(Bin), Path.GetDirectoryName(Config),
                     Path.GetDirectoryName(Link.LinkPath), Path.Combine(Root, ".git"), Root, Temp })
@@ -93,13 +93,30 @@ namespace AutoVPN
             Check(!AdminRequest.LogsIn(Command.PrepareRemoval), "removal never authenticates");
             using (var f = new RemovalFixture())
             {
+                string archive = Path.Combine(f.Root, "vpn_history.previous.log");
+                File.WriteAllText(archive, "older session");
+                File.WriteAllText(f.Extra, "unrelated");
+                var plan = f.Plan();
+                Check(plan.LogNames.Count() == 2 && plan.LogNames.Any(n => n.StartsWith("vpn_history.previous.log")),
+                    "preview names current and previous logs");
+                Check(f.Run(plan, true).Completed && File.Exists(f.Service.LogFile) && File.Exists(archive),
+                    "keep log retains both generations");
+                File.Delete(f.Service.LogFile);
+                var archiveOnly = f.Plan();
+                Check(archiveOnly.HasLog && !archiveOnly.HasData(true) && archiveOnly.HasData(false),
+                    "log retention also works when only the archive exists");
+                Check(f.Run(archiveOnly).Completed && !File.Exists(archive) && File.Exists(f.Extra),
+                    "confirmed cleanup removes only the reserved archive");
+            }
+            using (var f = new RemovalFixture())
+            {
                 Check(Program.RemovalSignal(f.Root) == Program.RemovalSignal(f.Root.ToLowerInvariant() + "\\") &&
                     Program.RemovalSignal(f.Root) != Program.RemovalSignal(f.Temp), "signal tied to one copy");
                 f.Link.Toggle(StartupState.Off);
                 var plan = f.Plan();
                 using (var preview = new RemovalDialog(plan))
                 {
-                    var controls = RemovalControls(preview).ToArray();
+                    var controls = DialogControls(preview).ToArray();
                     var options = controls.OfType<RadioButton>().ToArray();
                     var apply = controls.OfType<Button>().Single(b => b.DialogResult == DialogResult.OK);
                     Check(preview.AcceptButton == preview.CancelButton && !apply.Enabled && !options.Any(r => r.Checked),
@@ -126,7 +143,7 @@ namespace AutoVPN
                 var dev = f.Plan(new string[0]);
                 Check(!dev.FullAllowed && dev.Keep.Any(s => s.Contains("捷徑")), "missing manifest and other shortcut");
                 using (var dialog = new RemovalDialog(dev))
-                    Check(!RemovalControls(dialog).OfType<RadioButton>().Last().Enabled, "full disabled in development build");
+                    Check(!DialogControls(dialog).OfType<RadioButton>().Last().Enabled, "full disabled in development build");
                 RefuseRemoval(() => dev.RemoveFiles(true, false, new List<string>()), "cannot force full mode");
                 File.WriteAllText(Path.Combine(f.Temp, ".git"), "gitdir: nowhere");
                 Check(!f.Plan().FullAllowed, "ancestor worktree marker");
@@ -141,12 +158,12 @@ namespace AutoVPN
             RemovalLayoutTests();
         }
 
-        private static IEnumerable<Control> RemovalControls(Control parent)
+        private static IEnumerable<Control> DialogControls(Control parent)
         {
             foreach (Control child in parent.Controls)
             {
                 yield return child;
-                foreach (var nested in RemovalControls(child)) yield return nested;
+                foreach (var nested in DialogControls(child)) yield return nested;
             }
         }
 
@@ -166,7 +183,7 @@ namespace AutoVPN
                     dialog.StartPosition = FormStartPosition.Manual;
                     dialog.Location = new Point(-30000, -30000);
                     dialog.Show();
-                    var controls = RemovalControls(dialog).ToArray();
+                    var controls = DialogControls(dialog).ToArray();
                     var preview = (Panel)controls.Single(c => c.Name == "Preview");
                     var path = (Label)controls.Single(c => c.Name == "Location");
                     var actions = controls.OfType<Button>().ToArray();

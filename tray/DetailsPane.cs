@@ -9,7 +9,7 @@ namespace AutoVPN
         internal const int LogicalHeight = 574;
         private const int PageSize = 13;
         private readonly string server;
-        private readonly Button close, history, back, older, newer;
+        private readonly Button close, history, back, previousPage, nextPage;
         private Session session = new Session();
         private DateTime refreshed;
         private int page;
@@ -32,8 +32,8 @@ namespace AutoVPN
             };
             history = Link("showHistory", "全部紀錄  ›", Box(247, 381, 94, 32), () => ShowHistory(true));
             back = Link("backToDetails", "‹  返回資訊", Box(15, 63, 93, 33), () => ShowHistory(false));
-            newer = Link("newer", "‹  較新", Box(15, 516, 90, 37), () => TurnPage(-1));
-            older = Link("older", "較舊  ›", Box(251, 516, 90, 37), () => TurnPage(1));
+            previousPage = Link("previousPage", "‹  上一頁", Box(15, 516, 90, 37), () => TurnPage(-1));
+            nextPage = Link("nextPage", "下一頁  ›", Box(251, 516, 90, 37), () => TurnPage(1));
             ShowHistory(false);
         }
 
@@ -43,7 +43,7 @@ namespace AutoVPN
         {
             History = open;
             history.Visible = !open;
-            back.Visible = older.Visible = newer.Visible = open;
+            back.Visible = open;
             page = 0;
             TurnPage(0);
             if (Visible) (open ? back : history).Focus();
@@ -52,8 +52,10 @@ namespace AutoVPN
         private void TurnPage(int delta)
         {
             page = Math.Min(Pages - 1, Math.Max(0, page + delta));
-            newer.Enabled = page > 0;
-            older.Enabled = page + 1 < Pages;
+            previousPage.Enabled = page > 0;
+            nextPage.Enabled = page + 1 < Pages;
+            previousPage.Visible = History && previousPage.Enabled;
+            nextPage.Visible = History && nextPage.Enabled;
             Invalidate();
         }
 
@@ -104,23 +106,37 @@ namespace AutoVPN
             LabelText(g, title, 44, y, 190, 24, 14, White, style: FontStyle.Bold);
         }
 
-        private void DrawEvents(Graphics g, int startY, int count, int spacing)
+        internal int VisibleEventCount
         {
+            get
+            {
+                int count = session.Tunnel.Events.Count;
+                return History ? Math.Min(PageSize, count - page * PageSize) : Math.Min(4, count);
+            }
+        }
+
+        internal TunnelEvent EventAt(int row)
+        {
+            // Log order distinguishes events that share the same second.
             var events = session.Tunnel.Events;
-            if (events.Count == 0)
+            return events[History ? page * PageSize + row : events.Count - 1 - row];
+        }
+
+        private void DrawEvents(Graphics g, int startY, int spacing)
+        {
+            int shown = VisibleEventCount;
+            if (shown == 0)
             {
                 LabelText(g, "尚無連線紀錄", 20, startY, 300, 25, 13, Muted);
                 return;
             }
-            int last = events.Count - page * PageSize - 1;
             int dot = History ? 134 : 91;
-            int shown = Math.Min(count, last + 1);
             if (shown > 1)
                 using (var pen = new Pen(Line))
                     g.DrawLine(pen, Px(dot + 4), Px(startY + 12), Px(dot + 4), Px(startY + 12 + (shown - 1) * spacing));
             for (int i = 0; i < shown; i++)
             {
-                var item = events[last - i];
+                var item = EventAt(i);
                 int y = startY + i * spacing;
                 LabelText(g, item.When.ToString(History ? "MM/dd  HH:mm:ss" : "HH:mm:ss"), 20, y, dot - 24, 24, 12, Muted, face: Latin);
                 Dot(g, dot, y + 8, item.Warning ? Artwork.Amber : Artwork.Mint);
@@ -148,9 +164,10 @@ namespace AutoVPN
             if (History)
             {
                 LabelText(g, session.Online ? "本次連線紀錄" : "上次連線紀錄", 124, 66, 212, 27, 13, Muted, true);
-                DrawEvents(g, 105, PageSize, 31);
+                DrawEvents(g, 105, 31);
                 Divider(g, 508);
-                LabelText(g, page + 1 + " / " + Pages, 157, 519, 90, 30, 13, Muted);
+                var position = Pages == 1 ? "共 " + VisibleEventCount + " 筆" : page + 1 + " / " + Pages;
+                LabelText(g, position, 157, 519, 90, 30, 13, Muted);
                 return;
             }
             var tunnel = session.Tunnel;
@@ -167,7 +184,7 @@ namespace AutoVPN
             DrawRoute(g);
             Divider(g, 371);
             Section(g, 385, "最近事件");
-            DrawEvents(g, 419, 4, 28);
+            DrawEvents(g, 419, 28);
             string stamp = session.Online ? "更新於 " + refreshed.ToString("MM/dd HH:mm:ss") :
                 session.LastAttempt == default(DateTime) ? "尚無連線資料" : "上次嘗試  " + session.LastAttempt.ToString("MM/dd HH:mm:ss");
             LabelText(g, stamp, 20, 534, 316, 25, 12, Muted);

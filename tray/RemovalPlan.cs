@@ -26,7 +26,12 @@ namespace AutoVPN
         internal readonly string LimitedReason;
         internal bool FullAllowed { get { return Executable != null; } }
         internal bool NeedsAdmin { get { return Session.Online || routes.Count != 0; } }
-        internal bool HasLog { get { return personal.Any(p => p.PathName == service.LogFile); } }
+        private bool IsLog(RemovalFile file)
+        {
+            return file.PathName == service.LogFile || file.PathName == service.PreviousLogFile;
+        }
+        internal bool HasLog { get { return personal.Any(IsLog); } }
+        internal IEnumerable<string> LogNames { get { return personal.Where(IsLog).Select(Display); } }
         internal IEnumerable<string> RouteFiles { get { return routes.Select(Display); } }
         internal bool Busy
         {
@@ -103,7 +108,11 @@ namespace AutoVPN
             if (config != null) Capture(personal, service.CredentialFile);
             Capture(personal, Path.Combine(Root, "AutoVPN.ini"));
             Capture(personal, service.PidFile);
-            if (config != null) Capture(personal, service.LogFile);
+            if (config != null)
+            {
+                Capture(personal, service.LogFile);
+                Capture(personal, service.PreviousLogFile);
+            }
             Capture(routes, Path.Combine(Root, "vpn_routes.state"));
             Capture(routes, Path.Combine(Root, "vpn_routes.state.lease"));
             if (config == null && routes.Count != 0) throw new IOException("請先還原設定檔，以便確認路由清理。");
@@ -198,7 +207,7 @@ namespace AutoVPN
         internal IEnumerable<RemovalFile> Targets(bool full, bool keepLog)
         {
             if (full && !FullAllowed) throw new InvalidOperationException(LimitedReason);
-            return personal.Where(p => !keepLog || p.PathName != service.LogFile)
+            return personal.Where(p => !keepLog || !IsLog(p))
                 .Concat(full ? package : Enumerable.Empty<RemovalFile>());
         }
 
@@ -209,6 +218,7 @@ namespace AutoVPN
             if (file.PathName == service.CredentialFile) return name + "（已儲存的 VPN 帳密）";
             if (file.PathName == service.PidFile) return name + "（監控程序紀錄）";
             if (file.PathName == service.LogFile) return name + "（連線日誌）";
+            if (file.PathName == service.PreviousLogFile) return name + "（上一份連線日誌）";
             return name == "AutoVPN.ini" ? name + "（偏好設定）" : name;
         }
 

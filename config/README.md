@@ -6,7 +6,7 @@
 
 `config/config.ps1` 管理 VPN 服務設定。系統匣的提醒、預估時限、圖示偏好與[下次連線模式](../README.md#選擇連線模式)保存在 `AutoVPN.ini`。
 
-> **v1.4.0 綠色版**會核對 `config/config.ps1` 的內容。若要修改這個檔案，請先在方便斷線時停止 VPN，並依[開發與測試](../README.md#開發與測試)從原始碼重新編譯。透過選單切換連線模式、修改提醒或設定帳密都不需重新編譯。
+> **v1.5.0 綠色版**會核對 `config/config.ps1` 的內容。若要修改這個檔案，請先在方便斷線時停止 VPN，並依[開發與測試](../README.md#開發與測試)從原始碼重新編譯。透過選單切換連線模式、修改提醒或設定帳密都不需重新編譯。
 
 ## 配置檔案位置
 
@@ -79,7 +79,7 @@ $global:Config_VpnProtocol = "anyconnect"
 #### 日誌檔案名稱
 **變數名稱**: `$Config_LogFileName`
 **預設值**: `vpn_history.log`
-**說明**: 存儲連接歷史和調試信息的日誌檔案名稱。
+每筆事件都會追加到檔尾。新的監控服務啟動時會檢查檔案大小，超過 1 MiB 才移至同目錄的 `vpn_history.previous.log`。自訂為 `campus.log` 時，上一份為 `campus.previous.log`。該名稱供輪替專用，下一次輪替會取代舊檔。請將自行備份的檔案另行命名。
 
 #### 認證檔案名稱
 **變數名稱**: `$Config_CredentialFileName`

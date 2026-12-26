@@ -82,6 +82,7 @@ namespace AutoVPN
         private readonly Reminder reminder = new Reminder();
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly TrayMenu menu;
+        private UpdateDialog updates;
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
         private readonly Dashboard panel;
         private Session session = new Session { State = State.Unknown, Detail = "讀取連線狀態中" };
@@ -102,6 +103,11 @@ namespace AutoVPN
                 Environment.SpecialFolderOption.DoNotVerify), Application.ExecutablePath);
             var startupItem = new StartupMenuItem(shortcut, Notify);
             menu = new TrayMenu(prefs, startupItem, Execute, SelectMode, Save);
+            menu.Updates.Click += delegate {
+                if (updates == null || updates.IsDisposed)
+                    updates = new UpdateDialog(ReleaseCheck.LatestAsync);
+                updates.Reveal(panel);
+            };
             menu.Release.Click += delegate { if (!executing) { admin.Dispose(); RefreshView(); } };
             menu.Exit.Click += delegate { if (!executing) ExitThread(); };
             menu.Remove.Click += delegate { PreviewRemoval(); };
@@ -298,6 +304,7 @@ namespace AutoVPN
             if (disposing && !closing)
             {
                 closing = true;
+                if (updates != null) updates.Dispose();
                 timer.Dispose();
                 admin.Dispose();
                 tray.Visible = false;

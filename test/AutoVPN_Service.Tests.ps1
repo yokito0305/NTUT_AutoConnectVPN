@@ -289,6 +289,7 @@ class StdinProbe {
 
     BeforeEach {
         Mock New-VpnServiceMutex { [Threading.Mutex]::new($false) }
+        Mock Invoke-VpnLogRotation {}
         Mock Write-Log {}
         Mock Show-StatusWindow {}
         Mock Start-VpnRouteGuard {}
@@ -493,6 +494,7 @@ class StdinProbe {
         Push-Location
         try { Start-VpnService } finally { Pop-Location }
         Assert-MockCalled Monitor-OpenConnect -Times 2 -Exactly -Scope It
+        Assert-MockCalled Invoke-VpnLogRotation -Times 1 -Exactly -Scope It
         Assert-MockCalled Monitor-OpenConnect -Times 2 -Exactly -Scope It -ParameterFilter { $Transport -eq 'HttpsOnly' }
         Assert-MockCalled Start-Sleep -Times 1 -Exactly -Scope It
         Test-Path $PidFile | Should Be $false

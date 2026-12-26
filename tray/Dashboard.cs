@@ -42,7 +42,8 @@ namespace AutoVPN
             EnableDrag(main);
             EnableDrag(details);
             LayoutPanes();
-            Deactivate += delegate { Hide(); };
+            // Moving focus to the panel's own update window should keep the current page.
+            Deactivate += delegate { if (OwnedForms.Length == 0) Hide(); };
             VisibleChanged += delegate { if (!Visible) { main.CloseModes(false); Expand(false); } };
         }
 
