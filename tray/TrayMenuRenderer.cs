@@ -53,7 +53,9 @@ namespace AutoVPN
         {
             bool root = menu is TrayMenu;
             int width = Px(root ? 280 : 146), rows = 0;
-            int room = Screen.FromPoint(Cursor.Position).WorkingArea.Height - Px(16);
+            // WinForms can cap a drop-down at the primary working height even on a taller screen.
+            int room = Math.Min(Screen.FromPoint(Cursor.Position).WorkingArea.Height,
+                Screen.PrimaryScreen.WorkingArea.Height) - Px(16);
             foreach (ToolStripItem item in menu.Items)
             {
                 if (!item.Available) continue;
