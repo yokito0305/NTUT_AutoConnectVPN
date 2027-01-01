@@ -435,6 +435,30 @@ function New-VpnServiceMutex {
     return [System.Threading.Mutex]::new($false, 'Local\NTUT_AutoConnectVPN')
 }
 
+function Test-VpnMonitorRunning {
+    param([Parameter(Mandatory)] [string] $PidPath)
+
+    if (-not (Test-Path -LiteralPath $PidPath)) { return $false }
+    $record = Get-Item -LiteralPath $PidPath -ErrorAction Stop
+    $monitorId = 0
+    $value = Get-Content -LiteralPath $PidPath -Raw -ErrorAction Stop
+    if (-not [int]::TryParse($value, [ref]$monitorId) -or $monitorId -le 0) {
+        Write-Log 'Ignoring invalid VPN monitor PID file.'
+        return $false
+    }
+
+    # Windows can reuse a PID after shutdown. Only the original PowerShell
+    # process could have written the file. Keep blocking if its time is unknown.
+    $process = Get-Process -Id $monitorId -ErrorAction SilentlyContinue
+    if (-not $process) { return $false }
+    if ($process.ProcessName -in 'powershell','pwsh') {
+        $started = $process.StartTime
+        if (-not $started -or $started.ToUniversalTime() -le $record.LastWriteTimeUtc) { return $true }
+    }
+    Write-Log "Ignoring stale VPN monitor PID $monitorId (reused by another process)."
+    return $false
+}
+
 function Start-VpnService {
     # Acquire before checking the PID file so simultaneous launches cannot race.
     $lock = New-VpnServiceMutex
@@ -446,12 +470,9 @@ function Start-VpnService {
         catch [System.Threading.AbandonedMutexException] { $ownsLock = $true }
         if (-not $ownsLock) { return }
 
-        if (Test-Path $PidFile) {
-            $existingPid = Get-Content $PidFile -ErrorAction SilentlyContinue
-            if ($existingPid -and (Get-Process -Id $existingPid -ErrorAction SilentlyContinue)) {
-                Write-Log 'VPN monitor service is already running.'
-                return
-            }
+        if (Test-VpnMonitorRunning -PidPath $PidFile) {
+            Write-Log 'VPN monitor service is already running.'
+            return
         }
         if ($TrayMode) {
             try {

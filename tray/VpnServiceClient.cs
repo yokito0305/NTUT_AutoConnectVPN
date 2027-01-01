@@ -78,10 +78,17 @@ namespace AutoVPN
             return last != null && last.EndsWith(marker, StringComparison.Ordinal);
         }
 
+        // Match the service's PID reuse check even when another PowerShell got the ID.
+        internal static bool IsMonitor(string name, DateTime startedUtc, DateTime recordedUtc)
+        {
+            return (name == "powershell.exe" || name == "pwsh.exe") && startedUtc <= recordedUtc;
+        }
+
         internal Session Snapshot(bool checkRoutes = true)
         {
             int monitor = 0, client = 0;
             if (File.Exists(pidPath)) int.TryParse(File.ReadAllText(pidPath).Trim(), out monitor);
+            DateTime recordedUtc = monitor > 0 ? File.GetLastWriteTimeUtc(pidPath) : DateTime.MinValue;
             bool running = false, foreign = false;
             long monitorTicks = 0;
             DateTime start = DateTime.Today;
@@ -91,12 +98,17 @@ namespace AutoVPN
             foreach (ManagementObject row in rows)
             {
                 string name = ((string)row["Name"]).ToLowerInvariant();
-                if (name == "powershell.exe" || name == "pwsh.exe")
+                if (name != "openconnect.exe")
                 {
+                    if (monitor <= 0) continue;
+                    var creationDate = (string)row["CreationDate"];
+                    var startedUtc = creationDate == null ? DateTime.MinValue :
+                        ManagementDateTimeConverter.ToDateTime(creationDate).ToUniversalTime();
+                    if (!IsMonitor(name, startedUtc, recordedUtc)) continue;
                     running = true;
-                    monitorTicks = ManagementDateTimeConverter.ToDateTime((string)row["CreationDate"]).ToUniversalTime().Ticks;
+                    monitorTicks = startedUtc.Ticks;
+                    continue;
                 }
-                if (name != "openconnect.exe") continue;
                 if (monitor == 0 || Convert.ToInt32(row["ParentProcessId"]) != monitor || client != 0)
                 {
                     foreign = true;

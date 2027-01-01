@@ -12,7 +12,7 @@ namespace AutoVPN
 {
     internal static class AppVersion
     {
-        internal const string Number = "1.5.0";
+        internal const string Number = "1.5.1";
         internal const string Label = Number;
         internal const string Display = "v" + Label;
 

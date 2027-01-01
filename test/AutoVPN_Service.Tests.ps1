@@ -465,6 +465,40 @@ class StdinProbe {
         Assert-MockCalled Start-OpenConnect -Times 0 -Exactly -Scope It
     }
 
+    It 'starts once when a different application has reused the saved PID' {
+        $PidFile = Join-Path $TestDrive 'reused.pid'
+        $WorkDir = $TestDrive
+        Set-Content -LiteralPath $PidFile -Value 8904
+        Mock Get-Process { [pscustomobject]@{ ProcessName = 'AcPowerNotification' } }
+        Mock Get-CredentialData { @{ Credential = $dummy } }
+        Mock Start-Sleep { throw 'unexpected retry' }
+        Mock Monitor-OpenConnect {
+            if ((Get-Content -LiteralPath $PidFile -Raw).Trim() -ne "$PID") { throw 'stale PID was not replaced' }
+            return $false
+        }
+        Push-Location
+        try { Start-VpnService } finally { Pop-Location }
+        Assert-MockCalled Monitor-OpenConnect -Times 1 -Exactly -Scope It
+        Test-Path $PidFile | Should Be $false
+    }
+
+    It 'ignores a newer PowerShell that reused the saved PID' {
+        $path = Join-Path $TestDrive 'newer.pid'
+        Set-Content -LiteralPath $path -Value 8904
+        Mock Get-Process { [pscustomobject]@{ ProcessName = 'pwsh'; StartTime = [datetime]::UtcNow.AddMinutes(1) } }
+        Test-VpnMonitorRunning $path | Should Be $false
+    }
+
+    It 'leaves a possible live monitor alone without accessing credentials' {
+        $PidFile = Join-Path $TestDrive 'active.pid'
+        Set-Content -LiteralPath $PidFile -Value 8904
+        Mock Get-Process { [pscustomobject]@{ ProcessName = 'powershell'; StartTime = [datetime]::UtcNow.AddMinutes(-1) } }
+        Mock Get-CredentialData { throw 'unexpected credential access' }
+        Start-VpnService
+        Assert-MockCalled Get-CredentialData -Times 0 -Exactly -Scope It
+        (Get-Content -LiteralPath $PidFile -Raw).Trim() | Should Be '8904'
+    }
+
     It 'stops the service after one unsuccessful login and removes the PID' {
         $PidFile = Join-Path $TestDrive 'offline.pid'
         $WorkDir = $TestDrive

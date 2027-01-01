@@ -152,6 +152,10 @@ namespace AutoVPN
             const string routes = "[2026-04-01 10:00:04] Verified temporary VPN routes: 140.124.0.0/17, 140.124.128.0/17";
             const string expiry = "[2026-04-01 10:00:01] Session authentication will expire at Wed Apr  1 12:00:00 2026";
             var at = new DateTime(2026, 4, 1, 10, 0, 1, DateTimeKind.Local);
+            var recorded = at.ToUniversalTime();
+            Check(!VpnServiceClient.IsMonitor("acpowernotification.exe", recorded, recorded), "unrelated PID owner");
+            Check(!VpnServiceClient.IsMonitor("pwsh.exe", recorded.AddSeconds(1), recorded), "reused PowerShell PID");
+            Check(VpnServiceClient.IsMonitor("powershell.exe", recorded.AddSeconds(-1), recorded), "original monitor PID");
             var online = Session.Read(new[] { start, attempt, up, routes }, 11, 22, at);
             Check(online.Online && !online.CanStart, "live session");
             Check(online.Repairs.Length == 2 && !online.RouteError, "temporary routes");
